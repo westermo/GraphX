@@ -311,16 +311,22 @@ public class EdgeRoutingTests
         };
         var sizes = CreateSizeRects(positions);
         var parameters = new PathFinderEdgeRoutingParameters { UseDiagonals = false };
+        // The reused router owns its own dictionaries so it only learns about moves through UpdateVertexData.
         var reused = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
-            graph, positions, sizes, parameters);
+            graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes), parameters);
         reused.Compute(CancellationToken.None);
 
         var initialIncident = reused.EdgeRoutes[incidentEdge];
         foreach (var position in new Point[] { new(650, 100), new(415, 110), new(-25, 100), new(1250, 300), new(500, 100) })
         {
-            reused.UpdateVertexData(dragged, position, new Rect(position.X - 30, position.Y - 20, 60, 40));
+            var size = new Rect(position.X - 30, position.Y - 20, 60, 40);
+            reused.UpdateVertexData(dragged, position, size);
+
+            // Expected result: a full computation over an independent snapshot of the moved graph.
+            positions[dragged] = position;
+            sizes[dragged] = size;
             var fresh = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
-                graph, positions, sizes, parameters);
+                graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes), parameters);
             fresh.Compute(CancellationToken.None);
 
             await Assert.That(reused.ComputeSingle(throughEdge).SequenceEqual(fresh.EdgeRoutes[throughEdge])).IsTrue();
@@ -328,6 +334,41 @@ public class EdgeRoutingTests
             await Assert.That(incident.SequenceEqual(fresh.EdgeRoutes[incidentEdge])).IsTrue();
             if (position.X == 650)
                 await Assert.That(incident.SequenceEqual(initialIncident)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task PathFinderER_ComputeSingle_MatchesFreshComputationForEveryDragStep()
+    {
+        var (graph, positions, sizes) = CreateTestScenario(12, 20);
+        var parameters = new PathFinderEdgeRoutingParameters();
+        var reused = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes), parameters);
+        reused.Compute(CancellationToken.None);
+
+        var dragged = graph.Vertices.OrderByDescending(v => graph.InDegree(v) + graph.OutDegree(v)).First();
+        var incident = graph.InEdges(dragged).Concat(graph.OutEdges(dragged)).ToArray();
+        var start = positions[dragged];
+        for (var step = 1; step <= 6; step++)
+        {
+            var position = new Point(start.X + step * 37, start.Y - step * 23);
+            var size = new Rect(position.X - 15, position.Y - 15, 30, 30);
+            reused.UpdateVertexData(dragged, position, size);
+            positions[dragged] = position;
+            sizes[dragged] = size;
+
+            var fresh = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+                graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes), parameters);
+            fresh.Compute(CancellationToken.None);
+
+            foreach (var edge in incident)
+            {
+                var route = reused.ComputeSingle(edge);
+                if (fresh.EdgeRoutes.TryGetValue(edge, out var expected))
+                    await Assert.That(route.SequenceEqual(expected)).IsTrue();
+                else
+                    await Assert.That(route).IsNull();
+            }
         }
     }
 
@@ -356,7 +397,7 @@ public class EdgeRoutingTests
 
         sizes[obstacle] = new Rect(500, -1000, 60, 2000);
         var fresh = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
-            graph, positions, sizes, parameters);
+            graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes), parameters);
         fresh.Compute(CancellationToken.None);
 
         await Assert.That(fresh.EdgeRoutes.ContainsKey(edge)).IsFalse();
