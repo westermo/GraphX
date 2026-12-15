@@ -24,6 +24,69 @@ public class EdgeRoutingBenchmarks
         public override string ToString() => Name;
     }
 
+    [MemoryDiagnoser]
+    public class PathFinderDragBenchmarks
+    {
+        private const int DragSteps = 8;
+        private readonly EdgeRoutingBenchmarks.BenchEdge[] _edges = new EdgeRoutingBenchmarks.BenchEdge[4];
+        private readonly Point[] _dragPositions = new Point[DragSteps];
+        private EdgeRoutingBenchmarks.BenchVertex _dragged = null!;
+        private PathFinderEdgeRouting<EdgeRoutingBenchmarks.BenchVertex, EdgeRoutingBenchmarks.BenchEdge,
+            BidirectionalGraph<EdgeRoutingBenchmarks.BenchVertex, EdgeRoutingBenchmarks.BenchEdge>> _algorithm = null!;
+
+        [Params(10, 32)]
+        public int GridSide { get; set; }
+
+        [GlobalSetup]
+        public void Setup()
+        {
+            var graph = new BidirectionalGraph<EdgeRoutingBenchmarks.BenchVertex, EdgeRoutingBenchmarks.BenchEdge>();
+            var vertices = new EdgeRoutingBenchmarks.BenchVertex[GridSide, GridSide];
+            var positions = new Dictionary<EdgeRoutingBenchmarks.BenchVertex, Point>();
+            var sizes = new Dictionary<EdgeRoutingBenchmarks.BenchVertex, Rect>();
+
+            for (var x = 0; x < GridSide; x++)
+            for (var y = 0; y < GridSide; y++)
+            {
+                var vertex = new EdgeRoutingBenchmarks.BenchVertex { ID = x * GridSide + y };
+                var position = new Point(x * 160, y * 160);
+                vertices[x, y] = vertex;
+                graph.AddVertex(vertex);
+                positions.Add(vertex, position);
+                sizes.Add(vertex, new Rect(position.X, position.Y, 60, 40));
+            }
+
+            var mid = GridSide / 2;
+            _dragged = vertices[mid, mid];
+            _edges[0] = new(_dragged, vertices[mid - 3, mid]);
+            _edges[1] = new(_dragged, vertices[mid + 3, mid]);
+            _edges[2] = new(vertices[mid, mid - 3], _dragged);
+            _edges[3] = new(vertices[mid, mid + 3], _dragged);
+            graph.AddEdgeRange(_edges);
+
+            // Repeat a short interior drag without changing the grid origin or extent.
+            for (var step = 0; step < DragSteps; step++)
+                _dragPositions[step] = new Point(mid * 160 + 10 * (step + 1), mid * 160 - 9 * (step + 1));
+
+            _algorithm = new(graph, positions, sizes, new PathFinderEdgeRoutingParameters());
+            _algorithm.Compute(CancellationToken.None);
+        }
+
+        [Benchmark(OperationsPerInvoke = DragSteps)]
+        public int RerouteIncidentEdges()
+        {
+            var pointCount = 0;
+            foreach (var position in _dragPositions)
+            {
+                _algorithm.UpdateVertexData(_dragged, position, new Rect(position.X, position.Y, 60, 40));
+                foreach (var edge in _edges)
+                    pointCount += _algorithm.ComputeSingle(edge).Length;
+            }
+
+            return pointCount;
+        }
+    }
+
     public sealed class BenchEdge : EdgeBase<BenchVertex>
     {
         public BenchEdge(BenchVertex source, BenchVertex target) : base(source, target) { }

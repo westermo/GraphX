@@ -289,6 +289,84 @@ public class EdgeRoutingTests
             await Assert.That(reused.EdgeRoutes[edge].SequenceEqual(route)).IsTrue();
     }
 
+    [Test]
+    public async Task PathFinderER_ComputeSingle_MatchesFreshRoutesThroughDragAndBoundsChanges()
+    {
+        var graph = new BidirectionalGraph<TestVertex, TestEdge>();
+        var source = new TestVertex { ID = 0 };
+        var target = new TestVertex { ID = 1 };
+        var dragged = new TestVertex { ID = 2 };
+        var obstacle = new TestVertex { ID = 3 };
+        graph.AddVertexRange([source, target, dragged, obstacle]);
+        var throughEdge = new TestEdge(source, target);
+        var incidentEdge = new TestEdge(dragged, target);
+        graph.AddEdgeRange([throughEdge, incidentEdge]);
+
+        var positions = new Dictionary<TestVertex, Point>
+        {
+            [source] = new(0, 0),
+            [target] = new(1000, 200),
+            [dragged] = new(400, 100),
+            [obstacle] = new(400, 100)
+        };
+        var sizes = CreateSizeRects(positions);
+        var parameters = new PathFinderEdgeRoutingParameters { UseDiagonals = false };
+        var reused = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, positions, sizes, parameters);
+        reused.Compute(CancellationToken.None);
+
+        var initialIncident = reused.EdgeRoutes[incidentEdge];
+        foreach (var position in new Point[] { new(650, 100), new(415, 110), new(-25, 100), new(1250, 300), new(500, 100) })
+        {
+            reused.UpdateVertexData(dragged, position, new Rect(position.X - 30, position.Y - 20, 60, 40));
+            var fresh = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+                graph, positions, sizes, parameters);
+            fresh.Compute(CancellationToken.None);
+
+            await Assert.That(reused.ComputeSingle(throughEdge).SequenceEqual(fresh.EdgeRoutes[throughEdge])).IsTrue();
+            var incident = reused.ComputeSingle(incidentEdge);
+            await Assert.That(incident.SequenceEqual(fresh.EdgeRoutes[incidentEdge])).IsTrue();
+            if (position.X == 650)
+                await Assert.That(incident.SequenceEqual(initialIncident)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task PathFinderER_ComputeSingle_RefreshesDirectRectangleEditsAndClearsUnreachableRoute()
+    {
+        var graph = new BidirectionalGraph<TestVertex, TestEdge>();
+        var source = new TestVertex { ID = 0 };
+        var target = new TestVertex { ID = 1 };
+        var obstacle = new TestVertex { ID = 2 };
+        graph.AddVertexRange([source, target, obstacle]);
+        var edge = new TestEdge(source, target);
+        graph.AddEdge(edge);
+        var positions = new Dictionary<TestVertex, Point>
+        {
+            [source] = new(0, 0),
+            [target] = new(1000, 0),
+            [obstacle] = new(500, 0)
+        };
+        var sizes = new Dictionary<TestVertex, Rect> { [obstacle] = new(500, 100, 60, 40) };
+        var parameters = new PathFinderEdgeRoutingParameters();
+        var reused = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, positions, sizes, parameters);
+        var originalRoute = reused.ComputeSingle(edge);
+        await Assert.That(originalRoute).IsNotNull();
+
+        sizes[obstacle] = new Rect(500, -1000, 60, 2000);
+        var fresh = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, positions, sizes, parameters);
+        fresh.Compute(CancellationToken.None);
+
+        await Assert.That(fresh.EdgeRoutes.ContainsKey(edge)).IsFalse();
+        await Assert.That(reused.ComputeSingle(edge)).IsNull();
+        await Assert.That(reused.EdgeRoutes.ContainsKey(edge)).IsFalse();
+
+        sizes[obstacle] = new Rect(500, 100, 60, 40);
+        await Assert.That(reused.ComputeSingle(edge).SequenceEqual(originalRoute)).IsTrue();
+    }
+
     #endregion
 
     #region Bundle Edge Routing Tests
