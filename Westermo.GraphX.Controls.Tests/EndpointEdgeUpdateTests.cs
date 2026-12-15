@@ -1,0 +1,191 @@
+using System.Windows;
+using System.Windows.Threading;
+using QuikGraph;
+using TUnit.Core.Executors;
+using Westermo.GraphX.Controls.Avalonia.Tests;
+using Westermo.GraphX.Logic.Models;
+
+namespace Westermo.GraphX.Controls.Tests;
+
+/// <summary>
+/// Verifies that vertex movement marks connected edges dirty and that the geometry/label work
+/// runs once per frame instead of once per X/Y change and per endpoint.
+/// </summary>
+[TestExecutor<STAThreadExecutor>]
+public class EndpointEdgeUpdateTests
+{
+    private sealed class CountingEdgeControl(VertexControl source, VertexControl target, object edge)
+        : EdgeControl(source, target, edge)
+    {
+        public int PrepareCount;
+        public Action? OnPrepare;
+
+        public override void PrepareEdgePath(bool useCurrentCoords = false,
+            Measure.Point[]? externalRoutingPoints = null, bool updateLabel = true)
+        {
+            PrepareCount++;
+            OnPrepare?.Invoke();
+            base.PrepareEdgePath(useCurrentCoords, externalRoutingPoints, updateLabel);
+        }
+    }
+
+    private static (GraphArea<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>> area, VertexControl v1,
+        VertexControl v2, TEdge edge, CountingEdgeControl ec) CreateArea(bool attachToArea = true)
+    {
+        var g = new BidirectionalGraph<TVertex, TEdge>();
+        var a = new TVertex("A");
+        var b = new TVertex("B");
+        g.AddVertex(a);
+        g.AddVertex(b);
+        var e = new TEdge(a, b);
+        g.AddEdge(e);
+
+        var area = new GraphArea<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>>
+        {
+            LogicCore = new GXLogicCore<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>> { Graph = g },
+            Width = 500,
+            Height = 400
+        };
+        area.PreloadVertexes();
+        var v1 = area.VertexList[a];
+        var v2 = area.VertexList[b];
+        foreach (var (vc, x) in new[] { (v1, 50.0), (v2, 250.0) })
+        {
+            vc.Width = 40;
+            vc.Height = 30;
+            vc.SetPosition(x, 80);
+            BaseHelpers.EnsureVertexTemplate(vc);
+        }
+
+        var ec = new CountingEdgeControl(v1, v2, e);
+        if (attachToArea) ec.RootArea = area;
+        BaseHelpers.EnsureEdgeTemplate(ec);
+        if (attachToArea) area.AddEdge(e, ec);
+        ec.UpdateEdge();
+        ec.PrepareCount = 0;
+        return (area, v1, v2, e, ec);
+    }
+
+    /// <summary>Lets the dispatcher run one render frame (and anything queued before idle).</summary>
+    private static void PumpFrame() =>
+        Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.SystemIdle, new Action(() => { }));
+
+    /// <summary>
+    /// Pumps frames until <paramref name="condition"/> holds. A Rendering subscription made during a
+    /// frame is serviced by WPF's next timer-scheduled frame, which a single idle pump may not reach.
+    /// </summary>
+    private static void PumpFramesUntil(Func<bool> condition, int timeoutMs = 2000)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && sw.ElapsedMilliseconds < timeoutMs)
+        {
+            PumpFrame();
+            Thread.Sleep(5);
+        }
+    }
+
+    [Test]
+    public async Task MovingBothEndpoints_UpdatesEdgeOncePerFrame()
+    {
+        var (_, v1, v2, _, ec) = CreateArea();
+
+        // Four X/Y changes across both endpoints used to trigger four synchronous full updates.
+        v1.SetPosition(60, 120);
+        v2.SetPosition(300, 140);
+        await Assert.That(ec.PrepareCount).IsEqualTo(0);
+
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+
+        // Idle frames do no further work.
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task FlushedGeometry_MatchesImmediateUpdate()
+    {
+        var (_, v1, v2, _, ec) = CreateArea();
+        v1.SetPosition(60, 120);
+        v2.SetPosition(300, 140);
+        PumpFrame();
+        var deferred = ec.GetLineGeometry()!.ToString();
+
+        ec.UpdateEdge();
+        await Assert.That(ec.GetLineGeometry()!.ToString()).IsEqualTo(deferred);
+        await Assert.That(ec.TargetEndpoint!.Value.X).IsGreaterThan(250);
+    }
+
+    [Test]
+    public async Task SynchronousAccessor_FlushesPendingUpdate()
+    {
+        var (_, _, v2, _, ec) = CreateArea();
+        var before = ec.TargetEndpoint;
+
+        v2.SetPosition(350, 200);
+        var after = ec.TargetEndpoint;
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+        await Assert.That(after).IsNotEqualTo(before);
+
+        // The frame flush must not redo the work.
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ExplicitUpdate_SupersedesPendingUpdate()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+        ec.UpdateEdge();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task EdgeRemovedWhilePending_IsNotUpdated()
+    {
+        var (area, v1, _, e, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+        area.RemoveEdge(e);
+
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task EdgeWithoutRootArea_UpdatesSynchronously()
+    {
+        var (_, v1, _, _, ec) = CreateArea(attachToArea: false);
+        v1.SetPosition(70, 90);
+        // Detached edges keep the legacy synchronous behavior (X and Y each trigger an update).
+        await Assert.That(ec.PrepareCount).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task MoveDuringFlush_IsProcessedOnNextFrame()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        var reentered = false;
+        ec.OnPrepare = () =>
+        {
+            if (reentered) return;
+            reentered = true;
+            // Reentrant move from within the flush must be queued, not lost or run recursively.
+            v1.SetPosition(90, 100);
+        };
+
+        v1.SetPosition(70, 90);
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+        PumpFramesUntil(() => ec.PrepareCount >= 2);
+        // Give a misbehaving implementation the chance to loop; it must settle at exactly two updates.
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(2);
+        var deferred = ec.GetLineGeometry()!.ToString();
+        ec.UpdateEdge();
+        await Assert.That(ec.GetLineGeometry()!.ToString()).IsEqualTo(deferred);
+    }
+}

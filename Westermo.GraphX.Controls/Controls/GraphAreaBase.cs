@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.ComponentModel;
 using Westermo.GraphX.Common.Enums;
 using Westermo.GraphX.Common.Interfaces;
@@ -42,6 +43,90 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
     {
         LogicCoreChangeAction = LogicCoreChangedAction.None;
     }
+
+    #region Deferred endpoint-driven edge updates
+
+    // Edges whose endpoint vertices moved or resized since the last flush. Each edge is queued at most
+    // once (guarded by EdgeControlBase.IsEndpointUpdatePending), so X+Y changes and moves of both
+    // endpoints within one frame cost a single UpdateEdge() per edge.
+    private List<EdgeControlBase>? _pendingEndpointEdgeUpdates;
+
+    // Recycled batch list so steady-state dragging does not allocate a new list per frame.
+    private List<EdgeControlBase>? _spareEndpointEdgeUpdates;
+
+    // True while this area holds a one-shot CompositionTarget.Rendering subscription.
+    private bool _isEndpointEdgeFlushScheduled;
+
+    /// <summary>
+    /// Queues an endpoint-driven update for <paramref name="edge"/> and schedules a single flush right
+    /// before the next frame's layout/render. The frame hook is released as soon as it fires, so an idle
+    /// area holds no frame subscription.
+    /// </summary>
+    internal void QueueEndpointEdgeUpdate(EdgeControlBase edge)
+    {
+        (_pendingEndpointEdgeUpdates ??= []).Add(edge);
+        if (_isEndpointEdgeFlushScheduled) return;
+        _isEndpointEdgeFlushScheduled = true;
+        // Rendering is raised after the animation tick and before the frame's final layout pass, so
+        // edges moved by input handlers or by position animations are current in the same frame.
+        CompositionTarget.Rendering += OnRenderingFlushEndpointEdgeUpdates;
+    }
+
+    private void OnRenderingFlushEndpointEdgeUpdates(object? sender, EventArgs e)
+    {
+        FlushPendingEndpointEdgeUpdates();
+    }
+
+    /// <summary>
+    /// Immediately performs all queued endpoint-driven edge updates and releases the frame hook.
+    /// </summary>
+    internal void FlushPendingEndpointEdgeUpdates()
+    {
+        CancelEndpointEdgeFlush();
+
+        var batch = _pendingEndpointEdgeUpdates;
+        if (batch == null || batch.Count == 0) return;
+
+        // Swap in a fresh list so edges re-queued by work done during this flush (e.g. user handlers
+        // reacting to layout) are processed on the next frame instead of mutating the list being iterated.
+        _pendingEndpointEdgeUpdates = _spareEndpointEdgeUpdates;
+        _spareEndpointEdgeUpdates = null;
+        try
+        {
+            for (var i = 0; i < batch.Count; i++)
+                batch[i].FlushPendingEndpointUpdate();
+        }
+        finally
+        {
+            batch.Clear();
+            _spareEndpointEdgeUpdates ??= batch;
+        }
+    }
+
+    /// <summary>
+    /// Releases the one-shot frame hook, if any, without running queued work.
+    /// </summary>
+    private protected void CancelEndpointEdgeFlush()
+    {
+        if (!_isEndpointEdgeFlushScheduled) return;
+        _isEndpointEdgeFlushScheduled = false;
+        CompositionTarget.Rendering -= OnRenderingFlushEndpointEdgeUpdates;
+    }
+
+    /// <summary>
+    /// Drops all queued endpoint-driven edge updates and releases the frame hook.
+    /// </summary>
+    private protected void DiscardPendingEndpointEdgeUpdates()
+    {
+        CancelEndpointEdgeFlush();
+        var pending = _pendingEndpointEdgeUpdates;
+        if (pending == null) return;
+        for (var i = 0; i < pending.Count; i++)
+            pending[i].IsEndpointUpdatePending = false;
+        pending.Clear();
+    }
+
+    #endregion
 
     #region Attached Dependency Property registrations
 

@@ -384,6 +384,46 @@ public class RenderOptimizationRegressionTests
 
     #endregion
 
+    #region Test 7b — Endpoint moves are coalesced into one layout pass
+
+    private sealed class MeasureCountingEdgeControl(VertexControl s, VertexControl t, object e)
+        : EdgeControl(s, t, e)
+    {
+        public int MeasureCount;
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            MeasureCount++;
+            return base.MeasureOverride(availableSize);
+        }
+    }
+
+    [Test]
+    public async Task MovingBothEndpoints_InvalidatesOnly_AndRebuildsOncePerLayoutPass()
+    {
+        var (area, v1c, v2c, e, _) = CreateSimpleArea();
+        area.RemoveEdge(e);
+        var ec = new MeasureCountingEdgeControl(v1c, v2c, e);
+        EnsureEdgeTemplate(ec);
+        area.AddEdge(e, ec);
+        LayoutEdge(ec);
+        var initialTarget = ec.TargetEndpoint;
+        ec.MeasureCount = 0;
+
+        // Endpoint moves only invalidate; no geometry work happens synchronously.
+        v1c.SetPosition(60, 120);
+        v2c.SetPosition(400, 200);
+        await Assert.That(ec.MeasureCount).IsEqualTo(0);
+        await Assert.That(ec.IsMeasureValid).IsFalse();
+
+        // The next layout pass rebuilds the geometry once for all four coordinate changes.
+        LayoutEdge(ec);
+        await Assert.That(ec.MeasureCount).IsEqualTo(1);
+        await Assert.That(ec.TargetEndpoint!.Value.X).IsGreaterThan(initialTarget!.Value.X);
+    }
+
+    #endregion
+
     #region Test 8 — ZoomControl pan updates TranslateX/Y
 
     [Test]

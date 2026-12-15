@@ -16,10 +16,31 @@ namespace Westermo.GraphX.Controls;
 [Serializable]
 public class EdgeControl : EdgeControlBase
 {
-    // Added for testing & diagnostics: public read-only accessors for connection points
-    public Point? SourceEndpoint => SourceConnectionPoint;
-    public Point? TargetEndpoint => TargetConnectionPoint;
-    public Geometry? GetLineGeometry() => Linegeometry;
+    // Added for testing & diagnostics: public read-only accessors for connection points.
+    // They flush any queued endpoint-driven update so synchronous callers always see current geometry.
+    public Point? SourceEndpoint
+    {
+        get
+        {
+            FlushPendingEndpointUpdate();
+            return SourceConnectionPoint;
+        }
+    }
+
+    public Point? TargetEndpoint
+    {
+        get
+        {
+            FlushPendingEndpointUpdate();
+            return TargetConnectionPoint;
+        }
+    }
+
+    public Geometry? GetLineGeometry()
+    {
+        FlushPendingEndpointUpdate();
+        return Linegeometry;
+    }
     #region Dependency Properties
 
     public static readonly DependencyProperty StrokeThicknessProperty = DependencyProperty.Register(
@@ -170,12 +191,14 @@ public class EdgeControl : EdgeControlBase
 
     private void source_PositionChanged(object sender, EventArgs e)
     {
-        //update edge on any connected vertex position changes
-        UpdateEdge();
+        // X and Y changes, and moves of both endpoints, are coalesced into one update per frame.
+        RequestEndpointUpdate();
     }
 
     private void Source_SizeChanged(object sender, SizeChangedEventArgs e)
     {
+        // Size changes are raised from within a layout pass and are rare, so keep them synchronous
+        // to guarantee the edge matches the new vertex size in the same frame.
         UpdateEdge();
     }
 

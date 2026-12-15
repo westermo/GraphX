@@ -79,6 +79,41 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         DependencyProperty.Register(nameof(RootArea), typeof(GraphAreaBase), typeof(EdgeControlBase),
             new PropertyMetadata(null));
 
+    /// <summary>
+    /// True while an endpoint-driven update for this edge is queued on its <see cref="RootArea"/>.
+    /// </summary>
+    internal bool IsEndpointUpdatePending;
+
+    /// <summary>
+    /// Requests a full edge update because a connected vertex moved or resized. Inside a GraphArea the
+    /// work is coalesced to once per frame; detached edges keep the original synchronous update.
+    /// </summary>
+    internal void RequestEndpointUpdate()
+    {
+        if (IsEndpointUpdatePending) return;
+        var area = RootArea;
+        if (area == null)
+        {
+            UpdateEdge();
+            return;
+        }
+
+        IsEndpointUpdatePending = true;
+        area.QueueEndpointEdgeUpdate(this);
+    }
+
+    /// <summary>
+    /// Performs the queued endpoint-driven update now, if one is pending. Called by the frame flush and by
+    /// synchronous geometry accessors so they never observe stale geometry.
+    /// </summary>
+    internal void FlushPendingEndpointUpdate()
+    {
+        if (!IsEndpointUpdatePending) return;
+        IsEndpointUpdatePending = false;
+        // Edges cleaned/removed while queued have no RootArea anymore and need no update.
+        if (RootArea != null) UpdateEdge();
+    }
+
     public static readonly DependencyProperty SelfLoopIndicatorRadiusProperty = DependencyProperty.Register(
         nameof(SelfLoopIndicatorRadius),
         typeof(double),
@@ -439,6 +474,7 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     public PathGeometry? GetEdgePathManually()
     {
         if (!ManualDrawing) return null;
+        FlushPendingEndpointUpdate();
         return Linegeometry as PathGeometry;
     }
 
@@ -546,6 +582,8 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     /// <param name="updateLabel"></param>
     internal virtual void UpdateEdgeRendering(bool updateLabel = true)
     {
+        // An explicit update supersedes any queued endpoint-driven update.
+        IsEndpointUpdatePending = false;
         if (!IsTemplateLoaded)
             ApplyTemplate();
         if (ShowArrows)

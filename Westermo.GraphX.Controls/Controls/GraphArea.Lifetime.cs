@@ -39,6 +39,7 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     public void Dispose()
     {
         CancelRelayout(); // In case some asynchronouse relayout is active
+        DiscardPendingEndpointEdgeUpdates();
         IsDisposed = true;
         if (_stateStorage != null)
         {
