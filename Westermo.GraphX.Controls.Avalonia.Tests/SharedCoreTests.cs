@@ -1,0 +1,216 @@
+using QuikGraph;
+using Westermo.GraphX.Common.Enums;
+using Westermo.GraphX.Common.Exceptions;
+using Westermo.GraphX.Common.Models;
+using Westermo.GraphX.Controls.Core;
+
+namespace Westermo.GraphX.Controls.Avalonia.Tests;
+
+/// <summary>
+/// Tests for the framework-independent logic in Westermo.GraphX.Controls.Core that both the WPF and the
+/// Avalonia GraphArea delegate to.
+/// </summary>
+public class SharedCoreTests
+{
+    private class V(string name) : VertexBase
+    {
+        public override string ToString() => name;
+    }
+
+    private class E(V s, V t) : EdgeBase<V>(s, t);
+
+    /// <summary>Plain stand-in for a UI edge control.</summary>
+    private sealed class View(string name, bool canBeParallel = true)
+    {
+        public string Name { get; } = name;
+        public bool CanBeParallel { get; } = canBeParallel;
+        public bool IsParallel { get; set; }
+        public int Offset { get; set; }
+        public int Writes { get; set; }
+    }
+
+    private readonly struct Accessor : IParallelEdgeAccessor<View>
+    {
+        public bool CanBeParallel(View view) => view.CanBeParallel;
+
+        public void ClearParallel(View view)
+        {
+            if (!view.IsParallel) return;
+            view.IsParallel = false;
+            view.Writes++;
+        }
+
+        public void SetParallel(View view, int offset)
+        {
+            if (view.IsParallel && view.Offset == offset) return;
+            view.IsParallel = true;
+            view.Offset = offset;
+            view.Writes++;
+        }
+    }
+
+    private static (V a, V b) Pair() => (new V("A") { ID = 1 }, new V("B") { ID = 2 });
+
+    [Test]
+    public async Task ParallelEdgeLayout_AssignsAlternatingOffsets_AndMirrorsReverseEdges()
+    {
+        var (a, b) = Pair();
+        var ab1 = new View("ab1");
+        var ab2 = new View("ab2");
+        var ba = new View("ba");
+        var edges = new Dictionary<E, View> { [new E(a, b)] = ab1, [new E(a, b)] = ab2, [new E(b, a)] = ba };
+
+        new ParallelEdgeLayout<V, E, View>().Update(edges, 10, default(Accessor));
+
+        // Odd group: centre line, then -10 and +10. The reverse edge mirrors its +10 slot to -10, which in the
+        // reverse direction lies on the opposite side of ab2.
+        await Assert.That(ab1.Offset).IsEqualTo(0);
+        await Assert.That(ab2.Offset).IsEqualTo(-10);
+        await Assert.That(ba.Offset).IsEqualTo(-10);
+        await Assert.That(ab1.IsParallel && ab2.IsParallel && ba.IsParallel).IsTrue();
+    }
+
+    [Test]
+    public async Task ParallelEdgeLayout_MovesConnectionPointEdgesToEnd_KeepingOtherOrder()
+    {
+        var (a, b) = Pair();
+        var withCp = new View("cp");
+        var first = new View("first");
+        var second = new View("second");
+        var edges = new Dictionary<E, View>
+        {
+            [new E(a, b) { SourceConnectionPointId = 1 }] = withCp,
+            [new E(a, b)] = first,
+            [new E(a, b)] = second,
+        };
+
+        new ParallelEdgeLayout<V, E, View>().Update(edges, 10, default(Accessor));
+
+        // Two edges without connection points form an even group (+5, -5); the connection point edge comes last.
+        await Assert.That(first.Offset).IsEqualTo(5);
+        await Assert.That(second.Offset).IsEqualTo(-5);
+        await Assert.That(withCp.Offset).IsEqualTo(15);
+    }
+
+    [Test]
+    public async Task ParallelEdgeLayout_ClearsSingleAndExcludedEdges_AndSkipsUnchangedWrites()
+    {
+        var (a, b) = Pair();
+        var c = new V("C") { ID = 3 };
+        var single = new View("single") { IsParallel = true };
+        var excluded = new View("excluded", canBeParallel: false) { IsParallel = true };
+        var p1 = new View("p1");
+        var p2 = new View("p2");
+        var edges = new Dictionary<E, View>
+        {
+            [new E(a, c)] = single,
+            [new E(c, b)] = excluded,
+            [new E(a, b)] = p1,
+            [new E(a, b)] = p2,
+        };
+        var layout = new ParallelEdgeLayout<V, E, View>();
+
+        layout.Update(edges, 10, default(Accessor));
+        layout.Update(edges, 10, default(Accessor));
+
+        await Assert.That(single.IsParallel).IsFalse();
+        await Assert.That(excluded.IsParallel).IsFalse();
+        // The second, identical pass must not touch edges whose state did not change.
+        await Assert.That(p1.Writes).IsEqualTo(1);
+        await Assert.That(p2.Writes).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task GraphRelations_NeighboursAreDistinct_AndSelfLoopEdgeIsReportedOnce()
+    {
+        var (a, b) = Pair();
+        var graph = new BidirectionalGraph<V, E>();
+        graph.AddVerticesAndEdge(new E(a, b));
+        graph.AddVerticesAndEdge(new E(b, a));
+        var loop = new E(a, a);
+        graph.AddVerticesAndEdge(loop);
+        var vertexControls = graph.Vertices.ToDictionary(v => v, v => v.ToString());
+        var edgeControls = graph.Edges.ToDictionary(e => e, e => $"{e.Source}{e.Target}");
+
+        var neighbours = new List<string>();
+        GraphRelations.CollectNeighbourControls(graph, a, EdgesType.All, vertexControls, neighbours);
+        var connected = new List<string>();
+        GraphRelations.CollectEdgeControls(graph, a, EdgesType.All, edgeControls, connected);
+
+        await Assert.That(string.Join(",", neighbours)).IsEqualTo("B,A");
+        await Assert.That(connected.Count(e => e == "AA")).IsEqualTo(1);
+        await Assert.That(connected.Count).IsEqualTo(3);
+    }
+
+    private readonly struct RebuildTarget(List<V> vertices, List<E> edges) : IGraphRebuildTarget<V, E>
+    {
+        public void AddVertex(GraphSerializationData item, V vertex) => vertices.Add(vertex);
+        public void AddEdge(GraphSerializationData item, E edge) => edges.Add(edge);
+    }
+
+    [Test]
+    public async Task GraphSerialization_Rebuild_RelinksEdgesToRestoredVerticesById()
+    {
+        var (a, b) = Pair();
+        // The edge references different instances that only share the IDs with the restored vertices.
+        var edge = new E(new V("a'") { ID = 1 }, new V("b'") { ID = 2 });
+        var data = new[]
+        {
+            new GraphSerializationData { Data = edge },
+            new GraphSerializationData { Data = a },
+            new GraphSerializationData { Data = b },
+        };
+        var vertices = new List<V>();
+        var edges = new List<E>();
+
+        GraphSerialization.Rebuild<V, E, RebuildTarget>(data, new RebuildTarget(vertices, edges));
+
+        await Assert.That(vertices.Count).IsEqualTo(2);
+        await Assert.That(edges.Single().Source).IsSameReferenceAs(a);
+        await Assert.That(edges.Single().Target).IsSameReferenceAs(b);
+    }
+
+    [Test]
+    public async Task GraphSerialization_Rebuild_ThrowsWhenEdgeVertexIsMissing()
+    {
+        var (a, b) = Pair();
+        var data = new[] { new GraphSerializationData { Data = a }, new GraphSerializationData { Data = new E(a, b) } };
+
+        await Assert.That(() => GraphSerialization.Rebuild<V, E, RebuildTarget>(data, new RebuildTarget([], [])))
+            .Throws<GX_SerializationException>();
+    }
+
+    [Test]
+    public async Task GraphDataIdAllocator_KeepsExistingIds_AndFillsGaps()
+    {
+        var items = new[] { new V("x") { ID = 1 }, new V("y"), new V("z") { ID = 3 }, new V("w") };
+        var allocator = new GraphDataIdAllocator();
+
+        allocator.ResolveIds(items, true, allocator.NextId);
+
+        await Assert.That(string.Join(",", items.Select(i => i.ID))).IsEqualTo("1,2,3,4");
+        await Assert.That(allocator.EdgeIds.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task VertexSelection_AppliesBehaviourRules()
+    {
+        var selection = new HashSet<string> { "A" };
+
+        // AlwaysSelected: the only selected vertex cannot be deselected.
+        await Assert.That(VertexSelection.ApplyClick(selection, "A", VertexSelectionBehavior.AlwaysSelected, false, false))
+            .IsEqualTo(VertexSelectionChange.None);
+        // Multiple: Shift extends, clicking a selected vertex keeps the group, Ctrl toggles off.
+        await Assert.That(VertexSelection.ApplyClick(selection, "B", VertexSelectionBehavior.Multiple, false, true))
+            .IsEqualTo(VertexSelectionChange.Selected);
+        await Assert.That(VertexSelection.ApplyClick(selection, "A", VertexSelectionBehavior.Multiple, false, false))
+            .IsEqualTo(VertexSelectionChange.None);
+        await Assert.That(selection.Count).IsEqualTo(2);
+        await Assert.That(VertexSelection.ApplyClick(selection, "A", VertexSelectionBehavior.Multiple, true, false))
+            .IsEqualTo(VertexSelectionChange.Deselected);
+        // Clicking an unselected vertex without modifiers replaces the selection.
+        await Assert.That(VertexSelection.ApplyClick(selection, "C", VertexSelectionBehavior.Multiple, false, false))
+            .IsEqualTo(VertexSelectionChange.Replaced);
+        await Assert.That(string.Join(",", selection)).IsEqualTo("C");
+    }
+}

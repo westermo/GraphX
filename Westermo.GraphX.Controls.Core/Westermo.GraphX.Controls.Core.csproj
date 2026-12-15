@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <Nullable>enable</Nullable>
+        <RootNamespace>Westermo.GraphX.Controls.Core</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Westermo.GraphX.Common\Westermo.GraphX.Common.csproj" />
+    </ItemGroup>
+
+    <!-- NuGet related -->
+    <PropertyGroup>
+        <AssemblyTitle>Westermo GraphX Controls Library (Shared core)</AssemblyTitle>
+        <Description>Framework-independent core shared by the Westermo.GraphX WPF and Avalonia controls: graph area bookkeeping such as data ID allocation, parallel edge grouping, related control lookup, serialization and vertex selection logic.</Description>
+    </PropertyGroup>
+
+</Project>

@@ -18,6 +18,7 @@ using Westermo.GraphX.Common.Interfaces;
 using Westermo.GraphX.Common.Models;
 using Westermo.GraphX.Controls.Models;
 using Westermo.GraphX.Common;
+using Westermo.GraphX.Controls.Core;
 using QuikGraph;
 using Rect = Westermo.GraphX.Measure.Rect;
 using Size = Westermo.GraphX.Measure.Size;
@@ -366,30 +367,20 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
 
     #region Automatic data ID storage and resolving
 
-    private int _dataIdCounter = 1;
-    private int _edgeDataIdCounter = 1;
+    private GraphDataIdAllocator? _dataIds;
+    private Func<bool, int>? _nextUniqueIdFactory;
 
-    protected virtual int GetNextUniqueId(bool isVertex)
-    {
-        if (isVertex)
-        {
-            while (DataIdsCollection.Contains(_dataIdCounter))
-            {
-                _dataIdCounter++;
-            }
+    /// <summary>
+    /// Shared ID allocator backed by <see cref="DataIdsCollection"/> and <see cref="EdgeDataIdsCollection"/>.
+    /// </summary>
+    private GraphDataIdAllocator DataIds => _dataIds ??= new GraphDataIdAllocator(DataIdsCollection, EdgeDataIdsCollection);
 
-            DataIdsCollection.Add(_dataIdCounter);
-            return _dataIdCounter;
-        }
+    /// <summary>
+    /// Cached delegate to the overridable <see cref="GetNextUniqueId"/> hook, used when resolving missing IDs.
+    /// </summary>
+    private Func<bool, int> NextUniqueIdFactory => _nextUniqueIdFactory ??= GetNextUniqueId;
 
-        while (EdgeDataIdsCollection.Contains(_edgeDataIdCounter))
-        {
-            _edgeDataIdCounter++;
-        }
-
-        EdgeDataIdsCollection.Add(_edgeDataIdCounter);
-        return _edgeDataIdCounter;
-    }
+    protected virtual int GetNextUniqueId(bool isVertex) => DataIds.NextId(isVertex);
 
     protected readonly HashSet<long> DataIdsCollection = [];
     protected readonly HashSet<long> EdgeDataIdsCollection = [];

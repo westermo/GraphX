@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using QuikGraph;
 using Westermo.GraphX.Common;
+using Westermo.GraphX.Controls.Core;
 using Westermo.GraphX.Common.Enums;
 using Westermo.GraphX.Common.Exceptions;
 using Westermo.GraphX.Common.Interfaces;
@@ -98,116 +99,34 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     /// <param name="edgeList">Optonal parameter. Specifies initial list of edges. If null then all edges are parsed. Default value is Null.</param>
     public virtual void UpdateParallelEdgesData(Dictionary<TEdge, EdgeControl>? edgeList = null)
     {
-        edgeList ??= _edgesList;
+        (_parallelEdgeLayout ??= new ParallelEdgeLayout<TVertex, TEdge, EdgeControl>())
+            .Update(edgeList ?? _edgesList, LogicCore?.ParallelEdgeDistance ?? 0, default(ParallelEdgeAccessor));
+    }
 
-        // Clear IsParallel flag - optimized: avoid LINQ allocation.
-        // IsParallel/ParallelEdgeOffset are plain properties with no change notification, so any edge
-        // whose value actually changes here must be explicitly told to re-measure - otherwise it keeps
-        // rendering at its previous (possibly overlapping) offset until something unrelated invalidates
-        // it later (e.g. dragging one of its vertices).
-        foreach (var edge in edgeList.Values)
+    private ParallelEdgeLayout<TVertex, TEdge, EdgeControl>? _parallelEdgeLayout;
+
+    /// <summary>
+    /// Applies parallel edge state to edge controls. IsParallel/ParallelEdgeOffset are plain properties with no
+    /// change notification, so an edge whose state actually changes is explicitly told to re-measure - otherwise it
+    /// keeps rendering at its previous (possibly overlapping) offset until something unrelated invalidates it.
+    /// </summary>
+    private readonly struct ParallelEdgeAccessor : IParallelEdgeAccessor<EdgeControl>
+    {
+        public bool CanBeParallel(EdgeControl view) => view.CanBeParallel;
+
+        public void ClearParallel(EdgeControl view)
         {
-            if (!edge.IsParallel) continue;
-            edge.IsParallel = false;
-            edge.InvalidateMeasure();
+            if (!view.IsParallel) return;
+            view.IsParallel = false;
+            view.InvalidateMeasure();
         }
 
-        // OPTIMIZATION: Use pooled dictionary to reduce allocations
-        var edgeGroups = DictionaryPool<(long, long), List<KeyValuePair<TEdge, EdgeControl>>>.Rent();
-        var rentedLists = ListPool<List<KeyValuePair<TEdge, EdgeControl>>>.Rent();
-
-        try
+        public void SetParallel(EdgeControl view, int offset)
         {
-            foreach (var edge in edgeList)
-            {
-                // Skip edges that can't be parallel
-                if (!edge.Value.CanBeParallel || edge.Key.IsSelfLoop) continue;
-                if (edge.Key is { SourceConnectionPointId: not null, TargetConnectionPointId: not null }) continue;
-
-                // Create a normalized key (smaller ID first)
-                var sourceId = edge.Key.Source.ID;
-                var targetId = edge.Key.Target.ID;
-                var key = sourceId < targetId ? (sourceId, targetId) : (targetId, sourceId);
-
-                if (!edgeGroups.TryGetValue(key, out var group))
-                {
-                    group = ListPool<KeyValuePair<TEdge, EdgeControl>>.Rent();
-                    rentedLists.Add(group);
-                    edgeGroups[key] = group;
-                }
-
-                group.Add(edge);
-            }
-
-            foreach (var groupKvp in edgeGroups)
-            {
-                var list = groupKvp.Value;
-                if (list.Count <= 1) continue; // Single edges don't need parallel processing
-
-                // Sort in place: edges with connection points go to the end
-                list.Sort((a, b) =>
-                {
-                    var aHasCp = a.Key.SourceConnectionPointId.HasValue || a.Key.TargetConnectionPointId.HasValue;
-                    var bHasCp = b.Key.SourceConnectionPointId.HasValue || b.Key.TargetConnectionPointId.HasValue;
-                    return aHasCp.CompareTo(bHasCp);
-                });
-
-                var first = list[0];
-
-                // Alternate sides with each step
-                var viceversa = 1;
-
-                // Count edges without connection points (optimized: avoid TakeWhile/Count)
-                var countWithoutCp = 0;
-                foreach (var e in list)
-                {
-                    if (e.Key.SourceConnectionPointId.HasValue || e.Key.TargetConnectionPointId.HasValue)
-                        break;
-                    countWithoutCp++;
-                }
-
-                var even = countWithoutCp % 2 == 0;
-
-                // For even numbers of edges, initial offset is a half step from the center
-                var initialOffset = even ? LogicCore!.ParallelEdgeDistance / 2 : 0;
-
-                for (var i = 0; i < list.Count; i++)
-                {
-                    var kvp = list[i];
-                    var previousOffset = kvp.Value.ParallelEdgeOffset;
-                    var wasParallel = kvp.Value.IsParallel;
-                    kvp.Value.IsParallel = true;
-
-                    var offset = viceversa *
-                                 (initialOffset + LogicCore!.ParallelEdgeDistance * ((i + (even ? 0 : 1)) / 2));
-                    //if source to target edge
-                    if (kvp.Key.Source == first.Key.Source)
-                    {
-                        kvp.Value.ParallelEdgeOffset = offset;
-                    }
-                    else //if target to source edge - just switch offsets
-                    {
-                        kvp.Value.ParallelEdgeOffset = -offset;
-                    }
-
-                    if (!wasParallel || previousOffset != kvp.Value.ParallelEdgeOffset)
-                        kvp.Value.InvalidateMeasure();
-
-                    //change trigger to opposite
-                    viceversa = -viceversa;
-                }
-            }
-        }
-        finally
-        {
-            // Return all pooled lists
-            foreach (var list in rentedLists)
-            {
-                ListPool<KeyValuePair<TEdge, EdgeControl>>.Return(list);
-            }
-
-            ListPool<List<KeyValuePair<TEdge, EdgeControl>>>.Return(rentedLists);
-            DictionaryPool<(long, long), List<KeyValuePair<TEdge, EdgeControl>>>.Return(edgeGroups);
+            if (view.IsParallel && view.ParallelEdgeOffset == offset) return;
+            view.IsParallel = true;
+            view.ParallelEdgeOffset = offset;
+            view.InvalidateMeasure();
         }
     }
 

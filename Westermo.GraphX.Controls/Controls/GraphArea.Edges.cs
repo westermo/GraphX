@@ -18,6 +18,7 @@ using Westermo.GraphX.Common.Interfaces;
 using Westermo.GraphX.Common.Models;
 using Westermo.GraphX.Controls.Models;
 using Westermo.GraphX.Common;
+using Westermo.GraphX.Controls.Core;
 using QuikGraph;
 using Rect = Westermo.GraphX.Measure.Rect;
 using Size = Westermo.GraphX.Measure.Size;
@@ -99,75 +100,25 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     /// <param name="edgeList">Optonal parameter. Specifies initial list of edges. If null then all edges are parsed. Default value is Null.</param>
     public virtual void UpdateParallelEdgesData(Dictionary<TEdge, EdgeControl>? edgeList = null)
     {
-        edgeList ??= _edgeslist;
+        (_parallelEdgeLayout ??= new ParallelEdgeLayout<TVertex, TEdge, EdgeControl>())
+            .Update(edgeList ?? _edgeslist, LogicCore?.ParallelEdgeDistance ?? 0, default(ParallelEdgeAccessor));
+    }
 
-        //clear IsParallel flag
-        foreach (var edge in edgeList.Values)
-            edge.IsParallel = false;
+    private ParallelEdgeLayout<TVertex, TEdge, EdgeControl>? _parallelEdgeLayout;
 
-        // Group edges together that share the same source and target. Edges that have both a source and target connection point defined are excluded. Self
-        // looped edges are excluded. Edges marked with CanBeParallel == false are excluded. Edges with a connection point are pushed to the end of the group
-        // and will be marked as parallel, but their offsets end up overridden during rendering.
-        var edgeGroups = new Dictionary<(long, long), List<KeyValuePair<TEdge, EdgeControl>>>();
-        foreach (var edge in edgeList)
+    /// <summary>
+    /// Applies parallel edge state to edge controls; the edge path picks it up on its next rendering update.
+    /// </summary>
+    private readonly struct ParallelEdgeAccessor : IParallelEdgeAccessor<EdgeControl>
+    {
+        public bool CanBeParallel(EdgeControl view) => view.CanBeParallel;
+
+        public void ClearParallel(EdgeControl view) => view.IsParallel = false;
+
+        public void SetParallel(EdgeControl view, int offset)
         {
-            if (!edge.Value.CanBeParallel || edge.Key.IsSelfLoop) continue;
-            if (edge.Key is { SourceConnectionPointId: not null, TargetConnectionPointId: not null }) continue;
-
-            var sourceId = edge.Key.Source.ID;
-            var targetId = edge.Key.Target.ID;
-            var key = sourceId < targetId ? (sourceId, targetId) : (targetId, sourceId);
-            if (!edgeGroups.TryGetValue(key, out var group))
-                edgeGroups[key] = group = [];
-            group.Add(edge);
-        }
-
-        var withConnectionPoints = new List<KeyValuePair<TEdge, EdgeControl>>();
-        foreach (var list in edgeGroups.Values)
-        {
-            // Stable partition: edges without connection points first, preserving their relative order.
-            var countWithoutCp = 0;
-            withConnectionPoints.Clear();
-            for (var i = 0; i < list.Count; i++)
-            {
-                var e = list[i];
-                if (e.Key.SourceConnectionPointId.HasValue || e.Key.TargetConnectionPointId.HasValue)
-                    withConnectionPoints.Add(e);
-                else
-                    list[countWithoutCp++] = e;
-            }
-            for (var i = 0; i < withConnectionPoints.Count; i++)
-                list[countWithoutCp + i] = withConnectionPoints[i];
-
-            var first = list[0];
-
-            // Alternate sides with each step
-            var viceversa = 1;
-            // Check if total number of edges without connection points is even or not
-            var even = countWithoutCp % 2 == 0;
-            // For even numbers of edges, initial offset is a half step from the center
-            var initialOffset = even ? LogicCore!.ParallelEdgeDistance / 2 : 0;
-
-            for (var i = 0; i < list.Count; i++)
-            {
-                var kvp = list[i];
-                kvp.Value.IsParallel = true;
-
-                var offset = viceversa *
-                             (initialOffset + LogicCore!.ParallelEdgeDistance * ((i + (even ? 0 : 1)) / 2));
-                //if source to target edge
-                if (kvp.Key.Source == first.Key.Source)
-                {
-                    kvp.Value.ParallelEdgeOffset = offset;
-                }
-                else //if target to source edge - just switch offsets
-                {
-                    kvp.Value.ParallelEdgeOffset = -offset;
-                }
-
-                //change trigger to opposite
-                viceversa = -viceversa;
-            }
+            view.IsParallel = true;
+            view.ParallelEdgeOffset = offset;
         }
     }
 

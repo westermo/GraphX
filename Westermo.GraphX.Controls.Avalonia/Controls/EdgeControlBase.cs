@@ -19,6 +19,7 @@ using Westermo.GraphX.Common.Interfaces;
 using Westermo.GraphX.Controls.Controls.Misc;
 using Westermo.GraphX.Controls.Controls.Interfaces;
 using Westermo.GraphX.Controls.Models.Interfaces;
+using Westermo.GraphX.Controls.Core;
 
 namespace Westermo.GraphX.Controls.Controls;
 
@@ -996,12 +997,9 @@ public abstract class EdgeControlBase : TemplatedControl, IGraphControl, IDispos
     /// <param name="sideDistance">Distance between edges</param>
     protected virtual Point GetParallelOffset(Point sourceCenter, Point targetCenter, int sideDistance)
     {
-        var mainVector = new Vector(targetCenter.X - sourceCenter.X, targetCenter.Y - sourceCenter.Y);
-        //get new point coordinate
-        var joint = new Point(
-            sourceCenter.X + sideDistance * (mainVector.Y / mainVector.Length),
-            sourceCenter.Y - sideDistance * (mainVector.X / mainVector.Length));
-        return joint;
+        var offset = EdgeGeometry.GetParallelOffset(new Measure.Point(sourceCenter.X, sourceCenter.Y),
+            new Measure.Point(targetCenter.X, targetCenter.Y), sideDistance);
+        return new Point(offset.X, offset.Y);
     }
 
     /// <summary>

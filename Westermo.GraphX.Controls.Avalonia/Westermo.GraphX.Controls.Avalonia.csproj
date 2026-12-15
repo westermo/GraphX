@@ -11,6 +11,7 @@
     <ItemGroup>
         <PackageReference Include="Avalonia"/>
         <ProjectReference Include="..\Westermo.GraphX.Common\Westermo.GraphX.Common.csproj"/>
+        <ProjectReference Include="..\Westermo.GraphX.Controls.Core\Westermo.GraphX.Controls.Core.csproj"/>
     </ItemGroup>
 
     <ItemGroup>

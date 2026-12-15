@@ -405,20 +405,7 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
         graph ??= LogicCore.Graph;
         if (graph == null) return;
 
-        DataIdsCollection.Clear();
-        _dataIdCounter = 1;
-
-        // First, rebuild data ID collection for all vertices and edges that already have assigned IDs.
-        foreach (var item in graph.Vertices.Where(a => a.ID != -1))
-        {
-            var added = DataIdsCollection.Add(item.ID);
-            Debug.Assert(added,
-                $"Duplicate ID '{item.ID}' found while adding a vertex ID during rebuild of data ID collection.");
-        }
-
-        // Generate unique IDs for all vertices and edges that don't already have a unique ID.
-        foreach (var item in graph.Vertices.Where(a => a.ID == -1))
-            item.ID = GetNextUniqueId(true);
+        DataIds.ResolveIds(graph.Vertices, true, NextUniqueIdFactory);
         if (includeEdgeIds)
             AutoresolveEdgeIds(graph);
     }
@@ -430,16 +417,6 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
         graph ??= LogicCore.Graph;
         if (graph == null) return;
 
-        EdgeDataIdsCollection.Clear();
-        _edgeDataIdCounter = 1;
-        foreach (var item in graph.Edges.Where(a => a.ID != -1))
-        {
-            var added = EdgeDataIdsCollection.Add(item.ID);
-            Debug.Assert(added,
-                $"Duplicate ID '{item.ID}' found while adding an edge ID during rebuild of data ID collection.");
-        }
-
-        foreach (var item in graph.Edges.Where(a => a.ID == -1))
-            item.ID = GetNextUniqueId(false);
+        DataIds.ResolveIds(graph.Edges, false, NextUniqueIdFactory);
     }
 }

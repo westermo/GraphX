@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using QuikGraph;
 using Westermo.GraphX.Common;
+using Westermo.GraphX.Controls.Core;
 using Westermo.GraphX.Common.Enums;
 using Westermo.GraphX.Common.Exceptions;
 using Westermo.GraphX.Common.Interfaces;
@@ -52,102 +53,36 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     internal override void OnVertexSelected(VertexControl vc, PointerEventArgs e, KeyModifiers keys)
     {
         base.OnVertexSelected(vc, e, keys);
-        if (SelectedVertices is null) return;
-        switch (SelectionMode)
+        if (SelectedVertices is null || vc.Vertex is not TVertex v) return;
+
+        var change = VertexSelection.ApplyClick(SelectedVertices, v, ToSelectionBehavior(SelectionMode),
+            keys.HasFlag(KeyModifiers.Control), keys.HasFlag(KeyModifiers.Shift));
+        switch (change)
         {
-            case SelectionMode.Single:
-            {
-                // Single selection mode: always replace selection with the clicked vertex
-                if (vc.Vertex is TVertex v)
-                {
-                    ClearSelectionState();
-                    SelectedVertices.Clear();
-                    SelectedVertices.Add(v);
-                    vc.IsSelected = true;
-                }
-
+            case VertexSelectionChange.Replaced:
+                ClearSelectionState();
+                vc.IsSelected = true;
                 break;
-            }
-            case SelectionMode.AlwaysSelected:
-            {
-                // AlwaysSelected mode: at least one item must remain selected
-                // Clicking a vertex selects it; if already selected and it's the only one, keep it selected
-                if (vc.Vertex is TVertex v)
-                {
-                    if (SelectedVertices.Contains(v) && SelectedVertices.Count == 1)
-                    {
-                        // Cannot deselect the only selected vertex - keep it selected
-                        break;
-                    }
-
-                    ClearSelectionState();
-                    SelectedVertices.Clear();
-                    SelectedVertices.Add(v);
-                    vc.IsSelected = true;
-                }
-
+            case VertexSelectionChange.Selected:
+                vc.IsSelected = true;
                 break;
-            }
-            case SelectionMode.Toggle:
-            {
-                // Toggle mode: clicking always toggles selection state without requiring modifier keys
-                if (vc.Vertex is TVertex v)
-                {
-                    if (!SelectedVertices.Add(v))
-                    {
-                        SelectedVertices.Remove(v);
-                        vc.IsSelected = false;
-                    }
-                    else
-                    {
-                        vc.IsSelected = true;
-                    }
-                }
-
+            case VertexSelectionChange.Deselected:
+                vc.IsSelected = false;
                 break;
-            }
-            default:
-            case SelectionMode.Multiple:
-            {
-                // Multiple selection mode: requires modifier keys to extend/toggle selection
-                if (vc.Vertex is not TVertex v) return;
-                if (keys.HasFlag(KeyModifiers.Control))
-                {
-                    // Ctrl+Click: toggle selection of the clicked vertex
-                    if (!SelectedVertices.Add(v))
-                    {
-                        SelectedVertices.Remove(v);
-                        vc.IsSelected = false;
-                    }
-                    else
-                    {
-                        vc.IsSelected = true;
-                    }
-                }
-                else if (keys.HasFlag(KeyModifiers.Shift))
-                {
-                    // Shift+Click: add to selection
-                    SelectedVertices.Add(v);
-                    vc.IsSelected = true;
-                }
-                else if (SelectedVertices.Contains(v))
-                {
-                    // Click on already selected vertex without modifiers: keep selection intact
-                    // This allows dragging a group of selected vertices
-                }
-                else
-                {
-                    // Click on unselected vertex without modifiers: replace selection
-                    ClearSelectionState();
-                    SelectedVertices.Clear();
-                    SelectedVertices.Add(v);
-                    vc.IsSelected = true;
-                }
-
-                break;
-            }
         }
     }
+
+    /// <summary>
+    /// Maps the Avalonia selection mode to the shared selection behaviour. Unknown or combined flag values fall
+    /// back to <see cref="VertexSelectionBehavior.Multiple"/>.
+    /// </summary>
+    private static VertexSelectionBehavior ToSelectionBehavior(SelectionMode mode) => mode switch
+    {
+        SelectionMode.Single => VertexSelectionBehavior.Single,
+        SelectionMode.Toggle => VertexSelectionBehavior.Toggle,
+        SelectionMode.AlwaysSelected => VertexSelectionBehavior.AlwaysSelected,
+        _ => VertexSelectionBehavior.Multiple
+    };
 
     /// <summary>
     /// Clears IsSelected on all vertex controls. Used internally when replacing selection.

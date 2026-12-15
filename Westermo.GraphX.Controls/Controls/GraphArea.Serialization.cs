@@ -18,6 +18,7 @@ using Westermo.GraphX.Common.Interfaces;
 using Westermo.GraphX.Common.Models;
 using Westermo.GraphX.Controls.Models;
 using Westermo.GraphX.Common;
+using Westermo.GraphX.Controls.Core;
 using QuikGraph;
 using Rect = Westermo.GraphX.Measure.Rect;
 using Size = Westermo.GraphX.Measure.Size;
@@ -43,37 +44,8 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
         if (AutoAssignMissingDataId)
             AutoresolveIds(true);
 
-        var dlist = new List<GraphSerializationData>();
-        foreach (var item in VertexList) //ALWAYS serialize vertices first
-        {
-            dlist.Add(new GraphSerializationData
-            {
-                Position = item.Value.GetPositionGraphX(),
-                Data = item.Key,
-                IsVisible = item.Value.Visibility == Visibility.Visible,
-                HasLabel = item.Value.VertexLabelControl != null
-            });
-            if (item.Key.ID == -1)
-                throw new GX_InvalidDataException(
-                    "ExtractSerializationData() -> All vertex datas must have positive unique ID!");
-        }
-
-        foreach (var item in EdgesList)
-        {
-            // item.Key.RoutingPoints = new Point[] { new Point(0, 123), new Point(12, 12), new Point(10, 234.5) };
-            dlist.Add(new GraphSerializationData
-            {
-                Position = new Measure.Point(),
-                Data = item.Key,
-                IsVisible = item.Value.Visibility == Visibility.Visible,
-                HasLabel = item.Value.EdgeLabelControls.Count > 0
-            });
-            if (item.Key.ID == -1)
-                throw new GX_InvalidDataException(
-                    "ExtractSerializationData() -> All edge datas must have positive unique ID!");
-        }
-
-        return dlist;
+        // Vertices are always serialized first so they can be restored before the edges referencing them.
+        return GraphSerialization.Extract(_vertexlist, _edgeslist, default(SerializationAccessor));
     }
 
     /// <summary>
@@ -93,45 +65,7 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
         if (LogicCore.Graph == null) LogicCore.Graph = Activator.CreateInstance<TGraph>();
         else LogicCore.Graph.Clear();
 
-            var graphSerializationDatas = data as GraphSerializationData[] ?? [.. data];
-            var vlist = graphSerializationDatas.Where(a => a.Data is TVertex);
-            foreach (var item in vlist)
-            {
-                var vertexdata = (TVertex)item.Data;
-                var ctrl = ControlFactory.CreateVertexControl(vertexdata);
-                ctrl.Visibility = item.IsVisible ? Visibility.Visible : Visibility.Collapsed;
-                ctrl.SetPosition(item.Position.X, item.Position.Y);
-                AddVertex(vertexdata, ctrl);
-                LogicCore.Graph.AddVertex(vertexdata);
-                ctrl.ApplyTemplate();
-                if (item.HasLabel)
-                    GenerateVertexLabel(ctrl);
-            }
-
-        var elist = graphSerializationDatas.Where(a => a.Data is TEdge);
-
-        foreach (var item in elist)
-        {
-            var edgedata = (TEdge)item.Data;
-            if (edgedata == null) continue;
-            var sourceid = edgedata.Source.ID;
-            var targetid = edgedata.Target.ID;
-            var datasource = _vertexlist.Keys.FirstOrDefault(a => a.ID == sourceid);
-            var datatarget = _vertexlist.Keys.FirstOrDefault(a => a.ID == targetid);
-
-            edgedata.Source = datasource!;
-            edgedata.Target = datatarget!;
-
-            if (datasource == null || datatarget == null)
-                throw new GX_SerializationException(
-                    "DeserializeFromFile() -> Serialization logic is broken! Vertex not found. All vertices must be processed before edges!");
-            var ecc = ControlFactory.CreateEdgeControl(_vertexlist[datasource], _vertexlist[datatarget], edgedata,
-                true, item.IsVisible ? Visibility.Visible : Visibility.Collapsed);
-            InsertEdge(edgedata, ecc);
-            LogicCore.Graph.AddEdge(edgedata);
-            if (item.HasLabel)
-                GenerateEdgeLabel(ecc);
-        }
+        GraphSerialization.Rebuild<TVertex, TEdge, RebuildTarget>(data, new RebuildTarget(this));
 
         if (AutoAssignMissingDataId)
             AutoresolveIds(true);
@@ -139,10 +73,54 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
         //update edge layout and shapes manually
         //to correctly draw arrows in any case except they are manually disabled
         UpdateLayout();
-        foreach (var item in EdgesList.Values)
+        foreach (var item in _edgeslist.Values)
             item.OnApplyTemplate();
 
         RestoreAlgorithmStorage();
+    }
+
+    /// <summary>
+    /// Reads the serializable visual state of vertex and edge controls.
+    /// </summary>
+    private readonly struct SerializationAccessor : IGraphSerializationAccessor<VertexControl, EdgeControl>
+    {
+        public Measure.Point GetVertexPosition(VertexControl control) => control.GetPositionGraphX();
+        public bool IsVertexVisible(VertexControl control) => control.Visibility == Visibility.Visible;
+        public bool VertexHasLabel(VertexControl control) => control.VertexLabelControl != null;
+        public bool IsEdgeVisible(EdgeControl control) => control.Visibility == Visibility.Visible;
+        public bool EdgeHasLabel(EdgeControl control) => control.EdgeLabelControls.Count > 0;
+    }
+
+    /// <summary>
+    /// Creates the vertex and edge controls for restored data objects and adds the data to the graph.
+    /// </summary>
+    private readonly struct RebuildTarget : IGraphRebuildTarget<TVertex, TEdge>
+    {
+        private readonly GraphArea<TVertex, TEdge, TGraph> _area;
+
+        public RebuildTarget(GraphArea<TVertex, TEdge, TGraph> area) => _area = area;
+
+        public void AddVertex(GraphSerializationData item, TVertex vertex)
+        {
+            var ctrl = _area.ControlFactory.CreateVertexControl(vertex);
+            ctrl.Visibility = item.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+            ctrl.SetPosition(item.Position.X, item.Position.Y);
+            _area.AddVertex(vertex, ctrl);
+            _area.LogicCore!.Graph.AddVertex(vertex);
+            ctrl.ApplyTemplate();
+            if (item.HasLabel)
+                _area.GenerateVertexLabel(ctrl);
+        }
+
+        public void AddEdge(GraphSerializationData item, TEdge edge)
+        {
+            var ctrl = _area.ControlFactory.CreateEdgeControl(_area._vertexlist[edge.Source], _area._vertexlist[edge.Target],
+                edge, true, item.IsVisible ? Visibility.Visible : Visibility.Collapsed);
+            _area.InsertEdge(edge, ctrl);
+            _area.LogicCore!.Graph.AddEdge(edge);
+            if (item.HasLabel)
+                _area.GenerateEdgeLabel(ctrl);
+        }
     }
 
     private void RestoreAlgorithmStorage()
