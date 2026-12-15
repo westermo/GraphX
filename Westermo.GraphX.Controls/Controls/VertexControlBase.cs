@@ -217,20 +217,26 @@ public abstract class VertexControlBase : Control, IGraphControl
     /// <param name="runUpdate">Update connection point if found</param>
     public IVertexConnectionPoint? GetConnectionPointById(int id, bool runUpdate = false)
     {
-        var result = VertexConnectionPointsList.FirstOrDefault(a => a.Id == id);
-        result?.Update();
-        return result;
+        foreach (var cp in VertexConnectionPointsList)
+        {
+            if (cp.Id != id) continue;
+            if (runUpdate) cp.Update();
+            return cp;
+        }
+
+        return null;
     }
 
     public IVertexConnectionPoint? GetConnectionPointAt(Point position)
     {
         Measure(new USize(double.PositiveInfinity, double.PositiveInfinity));
 
-        return VertexConnectionPointsList.FirstOrDefault(a =>
+        foreach (var cp in VertexConnectionPointsList)
         {
-            var rect = new Rect(a.RectangularSize.X, a.RectangularSize.Y, a.RectangularSize.Width, a.RectangularSize.Height);
-            return rect.Contains(position.ToGraphX());
-        });
+            if (cp.RectangularSize.Contains(position)) return cp;
+        }
+
+        return null;
     }
 
     /// <summary>

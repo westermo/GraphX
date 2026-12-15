@@ -263,6 +263,32 @@ public class EdgeRoutingTests
         await Assert.That(algorithm2.EdgeRoutes.Count).IsEqualTo(graph.EdgeCount);
     }
 
+    [Test]
+    public async Task PathFinderER_Recompute_AfterVerticesMove_MatchesFreshInstance()
+    {
+        var (graph, positions, sizes) = CreateTestScenario(10, 15);
+
+        var reused = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes),
+            new PathFinderEdgeRoutingParameters());
+        reused.Compute(CancellationToken.None);
+
+        // Shift the layout by a non-grid-multiple offset so the previous minimum no longer applies.
+        var movedPositions = positions.ToDictionary(kvp => kvp.Key, kvp => new Point(kvp.Value.X + 2050, kvp.Value.Y + 2050));
+        var movedSizes = CreateSizeRects(movedPositions);
+        foreach (var vertex in movedPositions.Keys)
+            reused.UpdateVertexData(vertex, movedPositions[vertex], movedSizes[vertex]);
+        reused.Compute(CancellationToken.None);
+
+        var fresh = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, movedPositions, movedSizes, new PathFinderEdgeRoutingParameters());
+        fresh.Compute(CancellationToken.None);
+
+        await Assert.That(reused.EdgeRoutes.Count).IsEqualTo(fresh.EdgeRoutes.Count);
+        foreach (var (edge, route) in fresh.EdgeRoutes)
+            await Assert.That(reused.EdgeRoutes[edge].SequenceEqual(route)).IsTrue();
+    }
+
     #endregion
 
     #region Bundle Edge Routing Tests

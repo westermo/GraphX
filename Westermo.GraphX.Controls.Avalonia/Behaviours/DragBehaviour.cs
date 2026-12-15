@@ -1,6 +1,5 @@
 ﻿using System;
-using System.Diagnostics;
-using System.Linq;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -104,7 +103,17 @@ public static class DragBehaviour
         IsDragEnabledProperty.Changed.AddClassHandler<Control>(OnIsDragEnabledPropertyChanged);
         InputElement.PointerCaptureLostEvent.AddClassHandler<Control>(PointerCaptureLost,
             RoutingStrategies.Bubble | RoutingStrategies.Tunnel);
+        // Registered once for all controls (also for already-handled events) so a drag always ends,
+        // even if the release is handled elsewhere. Must not be registered per control.
+        InputElement.PointerReleasedEvent.AddClassHandler<Control>(PointerUp,
+            RoutingStrategies.Bubble | RoutingStrategies.Tunnel, true);
     }
+
+    /// <summary>
+    /// The other tagged draggables moving together with each active primary drag object.
+    /// Resolved once when the drag starts instead of walking the visual tree on every pointer move.
+    /// </summary>
+    private static readonly Dictionary<IDraggable, IDraggable[]> s_dragGroups = new();
 
     public static readonly AttachedProperty<bool> IsDragEnabledProperty =
         AvaloniaProperty.RegisterAttached<Control, bool>("IsDragEnabled", typeof(DragBehaviour));
@@ -207,18 +216,11 @@ public static class DragBehaviour
         if (e.NewValue is not bool value)
             return;
 
+        // Releases are handled by the single class handler registered in the static constructor.
         if (value)
-        {
-            draggable.PointerReleased += PointerUp;
-            InputElement.PointerReleasedEvent.AddClassHandler<Control>(PointerUp,
-                RoutingStrategies.Bubble | RoutingStrategies.Tunnel, true);
             draggable.PointerPressed += PointerDown;
-        }
         else
-        {
-            draggable.PointerReleased -= PointerUp;
             draggable.PointerPressed -= PointerDown;
-        }
     }
 
     private static void PointerDown(object? sender, PointerPressedEventArgs e)
@@ -228,24 +230,35 @@ public static class DragBehaviour
         draggable.Container?.Classes.Add("ChildDragging");
         draggable.PointerMoved += PointerMoved;
         e.Pointer.Capture(draggable);
-        var affected = GetTagged(draggable);
-        if (affected == null) return;
-        foreach (var control in affected)
-        {
-            if (control == draggable) continue;
+        var group = GetTaggedGroup(draggable);
+        s_dragGroups[draggable] = group;
+        foreach (var control in group)
             control.StartDrag(e);
-        }
 
         e.Handled = true;
     }
 
-    private static IDraggable[]? GetTagged(IDraggable draggable)
+    /// <summary>
+    /// Collects every tagged draggable in the container except the primary drag object itself.
+    /// </summary>
+    private static IDraggable[] GetTaggedGroup(IDraggable draggable)
     {
-        var affected = draggable.Container?
-            .GetVisualDescendants()
-            .OfType<Control>().Where(GetIsTagged).OfType<IDraggable>().ToArray();
-        return affected;
+        if (draggable.Container is not { } container) return [];
+        List<IDraggable>? group = null;
+        foreach (var visual in container.GetVisualDescendants())
+        {
+            if (visual is IDraggable other && other != draggable && visual is Control control && GetIsTagged(control))
+                (group ??= []).Add(other);
+        }
+
+        return group?.ToArray() ?? [];
     }
+
+    /// <summary>
+    /// Removes and returns the group captured when the drag of <paramref name="draggable"/> started.
+    /// </summary>
+    private static IDraggable[] TakeDragGroup(IDraggable draggable) =>
+        s_dragGroups.Remove(draggable, out var group) ? group : [];
 
     private static void PointerUp(object? sender, PointerReleasedEventArgs e)
     {
@@ -255,13 +268,8 @@ public static class DragBehaviour
         draggable.Container?.Classes.Remove("ChildDragging");
         if (e.Pointer.Captured == draggable)
             e.Pointer.Capture(null);
-        var affected = GetTagged(draggable);
-        if (affected == null) return;
-        foreach (var control in affected)
-        {
-            if (control == draggable) continue;
+        foreach (var control in TakeDragGroup(draggable))
             control.EndDrag(e);
-        }
     }
 
     private static void PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
@@ -273,15 +281,9 @@ public static class DragBehaviour
         draggable.PointerMoved -= PointerMoved;
         if (e.Pointer.Captured == draggable)
             e.Pointer.Capture(null);
-        var affected = GetTagged(draggable);
-        if (affected == null) return;
-        foreach (var control in affected)
-        {
-            if (control == draggable) continue;
+        foreach (var control in TakeDragGroup(draggable))
             control.EndDrag();
-        }
     }
-
 
     private static void PointerMoved(object? sender, PointerEventArgs e)
     {
@@ -289,13 +291,9 @@ public static class DragBehaviour
         CurrentPointerKeyModifiers = e.KeyModifiers;
         draggable.Drag(e);
 
-        var affected = GetTagged(draggable);
-        if (affected == null) return;
-        foreach (var control in affected)
-        {
-            if (control == draggable) continue;
+        if (!s_dragGroups.TryGetValue(draggable, out var group)) return;
+        foreach (var control in group)
             control.Drag(e);
-        }
     }
 
     public static Point Snap(IDraggable draggable, Point point)

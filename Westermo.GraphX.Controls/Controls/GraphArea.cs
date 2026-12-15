@@ -274,12 +274,14 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
     {
         Measure(new USize(double.PositiveInfinity, double.PositiveInfinity));
 
-        return VertexList.Values.FirstOrDefault(a =>
+        foreach (var a in _vertexlist.Values)
         {
             var pos = a.GetPosition();
-            var rect = new Rect(pos.X, pos.Y, a.ActualWidth, a.ActualHeight);
-            return rect.Contains(position.ToGraphX());
-        });
+            if (new System.Windows.Rect(pos.X, pos.Y, a.ActualWidth, a.ActualHeight).Contains(position))
+                return a;
+        }
+
+        return null;
     }
 
 
@@ -353,10 +355,8 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
     {
         if (VertexList.TryGetValue(vertexData, out VertexControl? value))
         {
-            GetRelatedControls(value, GraphControlType.Edge, eType).ToList().ForEach(a =>
-            {
+            foreach (var a in GetRelatedControls(value, GraphControlType.Edge, eType))
                 RemoveEdge((TEdge)((EdgeControl)a).Edge!, removeEdgesFromDataGraph);
-            });
         }
 
         RemoveVertex(vertexData, removeVertexFromDataGraph);
@@ -692,12 +692,11 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
     {
         //measure if needed and get all vertex sizes
         Measure(new USize(double.PositiveInfinity, double.PositiveInfinity));
-        var vertexSizes = new Dictionary<TVertex, Size>(_vertexlist.Count(a =>
-            ((IGraphXVertex)a.Value.Vertex!).SkipProcessing != ProcessingOptionEnum.Exclude));
+        var vertexSizes = new Dictionary<TVertex, Size>(_vertexlist.Count);
         //go through the vertex presenters and get the actual layoutpositions
-        foreach (var vc in VertexList.Where(vc =>
-                     ((IGraphXVertex)vc.Value.Vertex!).SkipProcessing != ProcessingOptionEnum.Exclude))
+        foreach (var vc in _vertexlist)
         {
+            if (IsExcluded(vc.Value)) continue;
             vertexSizes[vc.Key] = new Size(vc.Value.DesiredSize.Width, vc.Value.DesiredSize.Height);
         }
 
@@ -710,14 +709,12 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
     {
         //measure if needed and get all vertex sizes
         Measure(new USize(double.PositiveInfinity, double.PositiveInfinity));
-        var count = _vertexlist.Count(a =>
-            ((IGraphXVertex)a.Value.Vertex!).SkipProcessing != ProcessingOptionEnum.Exclude);
-        var vertexSizes = new Dictionary<TVertex, Size>(count);
-        vertexPositions = new Dictionary<TVertex, Measure.Point>(count);
+        var vertexSizes = new Dictionary<TVertex, Size>(_vertexlist.Count);
+        vertexPositions = new Dictionary<TVertex, Measure.Point>(_vertexlist.Count);
         //go through the vertex presenters and get the actual layoutpositions
-        foreach (var vc in VertexList.Where(vc =>
-                     ((IGraphXVertex)vc.Value.Vertex!).SkipProcessing != ProcessingOptionEnum.Exclude))
+        foreach (var vc in _vertexlist)
         {
+            if (IsExcluded(vc.Value)) continue;
             vertexSizes[vc.Key] = new Size(vc.Value.DesiredSize.Width, vc.Value.DesiredSize.Height);
             vertexPositions[vc.Key] = vc.Value.GetPositionGraphX();
         }
@@ -730,10 +727,18 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
     /// </summary>
     public Dictionary<TVertex, Measure.Point> GetVertexPositions()
     {
-        return VertexList
-            .Where(a => ((IGraphXVertex)a.Value.Vertex!).SkipProcessing != ProcessingOptionEnum.Exclude)
-            .ToDictionary(vertex => vertex.Key, vertex => vertex.Value.GetPositionGraphX());
+        var positions = new Dictionary<TVertex, Measure.Point>(_vertexlist.Count);
+        foreach (var vc in _vertexlist)
+        {
+            if (IsExcluded(vc.Value)) continue;
+            positions[vc.Key] = vc.Value.GetPositionGraphX();
+        }
+
+        return positions;
     }
+
+    private static bool IsExcluded(VertexControl vc) =>
+        ((IGraphXVertex)vc.Vertex!).SkipProcessing == ProcessingOptionEnum.Exclude;
 
     #endregion
 
@@ -1472,34 +1477,49 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
         edgeList ??= _edgeslist;
 
         //clear IsParallel flag
-        edgeList.Values.ForEach(a => a.IsParallel = false);
+        foreach (var edge in edgeList.Values)
+            edge.IsParallel = false;
 
         // Group edges together that share the same source and target. Edges that have both a source and target connection point defined are excluded. Self
         // looped edges are excluded. Edges marked with CanBeParallel == false are excluded. Edges with a connection point are pushed to the end of the group
         // and will be marked as parallel, but their offsets end up overridden during rendering.
-        var edgeGroups =
-            (from edge in edgeList
-                where edge.Value.CanBeParallel && !edge.Key.IsSelfLoop &&
-                      (!edge.Key.SourceConnectionPointId.HasValue || !edge.Key.TargetConnectionPointId.HasValue)
-                group edge by new Tuple<long, long>(Math.Min(edge.Key.Source.ID, edge.Key.Target.ID),
-                    Math.Max(edge.Key.Source.ID, edge.Key.Target.ID))
-                into edgeGroup
-                select edgeGroup.OrderBy(e =>
-                        e.Key.SourceConnectionPointId.HasValue || e.Key.TargetConnectionPointId.HasValue ? 1 : 0)
-                    .ToList())
-            .ToList();
-
-        foreach (var list in edgeGroups)
+        var edgeGroups = new Dictionary<(long, long), List<KeyValuePair<TEdge, EdgeControl>>>();
+        foreach (var edge in edgeList)
         {
+            if (!edge.Value.CanBeParallel || edge.Key.IsSelfLoop) continue;
+            if (edge.Key is { SourceConnectionPointId: not null, TargetConnectionPointId: not null }) continue;
+
+            var sourceId = edge.Key.Source.ID;
+            var targetId = edge.Key.Target.ID;
+            var key = sourceId < targetId ? (sourceId, targetId) : (targetId, sourceId);
+            if (!edgeGroups.TryGetValue(key, out var group))
+                edgeGroups[key] = group = [];
+            group.Add(edge);
+        }
+
+        var withConnectionPoints = new List<KeyValuePair<TEdge, EdgeControl>>();
+        foreach (var list in edgeGroups.Values)
+        {
+            // Stable partition: edges without connection points first, preserving their relative order.
+            var countWithoutCp = 0;
+            withConnectionPoints.Clear();
+            for (var i = 0; i < list.Count; i++)
+            {
+                var e = list[i];
+                if (e.Key.SourceConnectionPointId.HasValue || e.Key.TargetConnectionPointId.HasValue)
+                    withConnectionPoints.Add(e);
+                else
+                    list[countWithoutCp++] = e;
+            }
+            for (var i = 0; i < withConnectionPoints.Count; i++)
+                list[countWithoutCp + i] = withConnectionPoints[i];
+
             var first = list[0];
 
             // Alternate sides with each step
             var viceversa = 1;
             // Check if total number of edges without connection points is even or not
-            var even = list.TakeWhile(e =>
-                               !e.Key.SourceConnectionPointId.HasValue && !e.Key.TargetConnectionPointId.HasValue)
-                           .Count() % 2 ==
-                       0;
+            var even = countWithoutCp % 2 == 0;
             // For even numbers of edges, initial offset is a half step from the center
             var initialOffset = even ? LogicCore!.ParallelEdgeDistance / 2 : 0;
 
@@ -1641,7 +1661,13 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
                         break;
                 }
 
-            list.AddRange(VertexList.Where(a => vList.Contains(a.Key)).Select(a => a.Value));
+            // Iterate the (typically small) neighbour list directly and look each up,
+            // instead of scanning the whole VertexList for membership in vList.
+            foreach (var neighbour in vList)
+            {
+                if (_vertexlist.TryGetValue(neighbour, out var neighbourCtrl))
+                    list.Add(neighbourCtrl);
+            }
         }
 
         if (ctrl is not EdgeControl ec) return list;
@@ -1692,7 +1718,18 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
                         break;
                 }
 
-            list.AddRange(EdgesList.Where(a => eList.Contains(a.Key)).Select(a => a.Value));
+            // Iterate the (typically small) edge list directly and look each up,
+            // instead of scanning the whole EdgesList for membership in eList.
+            HashSet<TEdge>? seenSelfLoops = null;
+            foreach (var e in eList)
+            {
+                if (!_edgeslist.TryGetValue(e, out var edgeCtrl)) continue;
+                // GetAllEdges includes a self-loop in both its incoming and outgoing lists.
+                if (edgesType == EdgesType.All && EqualityComparer<TVertex>.Default.Equals(e.Source, e.Target)
+                                               && !(seenSelfLoops ??= []).Add(e))
+                    continue;
+                list.Add(edgeCtrl);
+            }
         }
 
         return list;
@@ -1720,43 +1757,36 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
         var list = new List<IGraphControl>();
         if (ctrl is VertexControl vc)
         {
-            //if (vc.Vertex == null) return null;
-            List<TEdge>? edgesInList = null;
-            List<TEdge>? edgesOutList = null;
-            if (edgesType == EdgesType.In || edgesType == EdgesType.All)
-            {
-                LogicCore.Graph.TryGetInEdges((TVertex)vc.Vertex!, out var inEdges);
-                edgesInList = inEdges?.ToList();
-            }
+            IEnumerable<TEdge>? edgesInList = null;
+            IEnumerable<TEdge>? edgesOutList = null;
+            if (edgesType is EdgesType.In or EdgesType.All)
+                LogicCore.Graph.TryGetInEdges((TVertex)vc.Vertex!, out edgesInList);
 
-            if (edgesType == EdgesType.Out || edgesType == EdgesType.All)
-            {
-                LogicCore.Graph.TryGetOutEdges((TVertex)vc.Vertex!, out var outEdges);
-                edgesOutList = outEdges?.ToList();
-            }
+            if (edgesType is EdgesType.Out or EdgesType.All)
+                LogicCore.Graph.TryGetOutEdges((TVertex)vc.Vertex!, out edgesOutList);
 
-            if (resultType == GraphControlType.Edge || resultType == GraphControlType.VertexAndEdge)
+            if (resultType is GraphControlType.Edge or GraphControlType.VertexAndEdge)
             {
                 if (edgesInList != null)
-                    list.AddRange(from item in edgesInList
-                        where _edgeslist.ContainsKey(item)
-                        select _edgeslist[item]);
+                    foreach (var item in edgesInList)
+                        if (_edgeslist.TryGetValue(item, out var inEdgeCtrl))
+                            list.Add(inEdgeCtrl);
                 if (edgesOutList != null)
-                    list.AddRange(from item in edgesOutList
-                        where _edgeslist.ContainsKey(item)
-                        select _edgeslist[item]);
+                    foreach (var item in edgesOutList)
+                        if (_edgeslist.TryGetValue(item, out var outEdgeCtrl))
+                            list.Add(outEdgeCtrl);
             }
 
             if (resultType != GraphControlType.Vertex && resultType != GraphControlType.VertexAndEdge) return list;
 
             if (edgesInList != null)
-                list.AddRange(from item in edgesInList
-                    where _vertexlist.ContainsKey(item.Source)
-                    select _vertexlist[item.Source]);
+                foreach (var item in edgesInList)
+                    if (_vertexlist.TryGetValue(item.Source, out var sourceCtrl))
+                        list.Add(sourceCtrl);
             if (edgesOutList != null)
-                list.AddRange(from item in edgesOutList
-                    where _vertexlist.ContainsKey(item.Target)
-                    select _vertexlist[item.Target]);
+                foreach (var item in edgesOutList)
+                    if (_vertexlist.TryGetValue(item.Target, out var targetCtrl))
+                        list.Add(targetCtrl);
             return list;
         }
 

@@ -266,14 +266,12 @@ public abstract class VertexControlBase : TemplatedControl, IGraphControl
         // matches the last one used, so this call is cheap on the (common) already-measured path.
         Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 
-        return VertexConnectionPointsList.Values.FirstOrDefault(a =>
+        foreach (var cp in VertexConnectionPointsList.Values)
         {
-            var rect = new Rect(a.RectangularSize.X,
-                a.RectangularSize.Y,
-                a.RectangularSize.Width,
-                a.RectangularSize.Height);
-            return rect.Contains(position.ToGraphX());
-        });
+            if (cp.RectangularSize.Contains(position)) return cp;
+        }
+
+        return null;
     }
 
     /// <summary>
