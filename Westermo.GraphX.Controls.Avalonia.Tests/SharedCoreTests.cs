@@ -213,4 +213,18 @@ public class SharedCoreTests
             .IsEqualTo(VertexSelectionChange.Replaced);
         await Assert.That(string.Join(",", selection)).IsEqualTo("C");
     }
+
+    [Test]
+    public async Task EdgeGeometry_GetParallelOffset_ShiftsPerpendicular_AndHandlesCoincidentCenters()
+    {
+        // Horizontal edge: the offset is purely vertical.
+        var shifted = EdgeGeometry.GetParallelOffset(new Measure.Point(0, 0), new Measure.Point(10, 0), 5);
+        await Assert.That(shifted.X).IsEqualTo(0d);
+        await Assert.That(shifted.Y).IsEqualTo(-5d);
+
+        // Coincident centers have no direction; the source center is returned instead of NaN.
+        var same = EdgeGeometry.GetParallelOffset(new Measure.Point(3, 4), new Measure.Point(3, 4), 5);
+        await Assert.That(same.X).IsEqualTo(3d);
+        await Assert.That(same.Y).IsEqualTo(4d);
+    }
 }

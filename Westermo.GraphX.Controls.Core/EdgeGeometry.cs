@@ -20,6 +20,9 @@ public static class EdgeGeometry
         var dx = targetCenter.X - sourceCenter.X;
         var dy = targetCenter.Y - sourceCenter.Y;
         var length = Math.Sqrt(dx * dx + dy * dy);
+        // Coincident centers have no direction to offset along; dividing by zero would produce NaN coordinates.
+        if (length == 0)
+            return sourceCenter;
         return new Measure.Point(
             sourceCenter.X + sideDistance * (dy / length),
             sourceCenter.Y - sideDistance * (dx / length));
