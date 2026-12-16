@@ -362,12 +362,12 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     /// </summary>
     public void DetachLabels(IEdgeLabelControl? ctrl = null)
     {
-        EdgeLabelControls.Where(l => l is IAttachableControl<EdgeControl>).Cast<IAttachableControl<EdgeControl>>()
-            .ForEach(label =>
-            {
-                label.Detach();
-                RootArea.Children.Remove((UIElement)label);
-            });
+        foreach (var label in EdgeLabelControls)
+        {
+            if (label is not IAttachableControl<EdgeControl> attachable) continue;
+            attachable.Detach();
+            RootArea.Children.Remove((UIElement)label);
+        }
         EdgeLabelControls.Clear();
     }
 
@@ -376,12 +376,13 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     /// </summary>
     public void UpdateLabel()
     {
-        _edgeLabelControls.Where(l => l.ShowLabel).ForEach(l =>
+        foreach (var l in _edgeLabelControls)
         {
+            if (!l.ShowLabel) continue;
             l.Show();
             l.UpdateLayout();
             l.UpdatePosition();
-        });
+        }
     }
 
     #endregion Properties & Fields
@@ -783,19 +784,16 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         //if we have route and route consist of 2 or more points
         if (hasRouteInfo)
         {
-            //replace start and end points with accurate ones
-            var routePoints = routeInformation.ToWindows()!.ToList();
-            routePoints.Clear();
-            routePoints.Add(p1);
-            routePoints.Add(p2);
+            //the route is replaced by the accurate start and end points
+            Point[] routePoints = [p1, p2];
 
             if (routedEdge.RoutingPoints != null)
-                routedEdge.RoutingPoints = routePoints.ToArray().ToGraphX();
+                routedEdge.RoutingPoints = routePoints.ToGraphX();
 
             if (RootArea.EdgeCurvingEnabled)
             {
                 var oPolyLineSegment =
-                    GeometryHelper.GetCurveThroughPoints([.. routePoints], 0.5, RootArea.EdgeCurvingTolerance);
+                    GeometryHelper.GetCurveThroughPoints(routePoints, 0.5, RootArea.EdgeCurvingTolerance);
 
                 if (hasEpTarget)
                 {
@@ -819,20 +817,17 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
             {
                 if (hasEpSource)
                     routePoints[0] =
-                        routePoints[0].Subtract(UpdateSourceEpData(routePoints.First(), routePoints[1]));
+                        routePoints[0].Subtract(UpdateSourceEpData(routePoints[0], routePoints[1]));
                 if (hasEpTarget)
                     routePoints[^1] = routePoints[^1]
                         .Subtract(UpdateTargetEpData(p2, routePoints[^2]));
 
                 // Reverse the path if specified.
                 if (gEdge!.ReversePath)
-                    routePoints.Reverse();
-
-                var pcol = new PointCollection();
-                routePoints.ForEach(a => pcol.Add(a));
+                    Array.Reverse(routePoints);
 
                 lineFigure = new PathFigure
-                    { StartPoint = p1, Segments = [new PolyLineSegment { Points = pcol }], IsClosed = false };
+                    { StartPoint = p1, Segments = [new PolyLineSegment { Points = new PointCollection(routePoints) }], IsClosed = false };
             }
         }
         else // no route defined
@@ -1093,20 +1088,21 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         //if we have route and route consist of 2 or more points
         if (RootArea != null && hasRouteInfo)
         {
-            //replace start and end points with accurate ones
-            var routePoints = routeInformation.ToWindows()!.ToList();
-            routePoints.Remove(routePoints.First());
-            routePoints.Remove(routePoints.Last());
-            routePoints.Insert(0, p1);
-            routePoints.Add(p2);
+            //replace start and end points with accurate ones (by index: removing by value could drop
+            //an interior point that happens to equal an endpoint)
+            var routePoints = new Point[routeInformation!.Length];
+            for (var i = 1; i < routePoints.Length - 1; i++)
+                routePoints[i] = routeInformation[i].ToWindows();
+            routePoints[0] = p1;
+            routePoints[^1] = p2;
 
             if (externalRoutingPoints == null && routedEdge.RoutingPoints != null)
-                routedEdge.RoutingPoints = routePoints.ToArray().ToGraphX();
+                routedEdge.RoutingPoints = routePoints.ToGraphX();
 
             if (RootArea.EdgeCurvingEnabled)
             {
                 var oPolyLineSegment =
-                    GeometryHelper.GetCurveThroughPoints([.. routePoints], 0.5, RootArea.EdgeCurvingTolerance);
+                    GeometryHelper.GetCurveThroughPoints(routePoints, 0.5, RootArea.EdgeCurvingTolerance);
 
                 if (hasEpTarget)
                 {
@@ -1130,22 +1126,19 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
             {
                 if (hasEpSource)
                     routePoints[0] =
-                        routePoints[0].Subtract(UpdateSourceEpData(routePoints.First(), routePoints[1]));
+                        routePoints[0].Subtract(UpdateSourceEpData(routePoints[0], routePoints[1]));
                 if (hasEpTarget)
                     routePoints[^1] = routePoints[^1]
                         .Subtract(UpdateTargetEpData(p2, routePoints[^2]));
 
                 // Reverse the path if specified.
                 if (gEdge!.ReversePath)
-                    routePoints.Reverse();
-
-                var pcol = new PointCollection();
-                routePoints.ForEach(a => pcol.Add(a));
+                    Array.Reverse(routePoints);
 
                 lineFigure = new PathFigure
                 {
                     StartPoint = p1,
-                    Segments = [new PolyLineSegment { Points = pcol }],
+                    Segments = [new PolyLineSegment { Points = new PointCollection(routePoints) }],
                     IsClosed = false
                 };
             }

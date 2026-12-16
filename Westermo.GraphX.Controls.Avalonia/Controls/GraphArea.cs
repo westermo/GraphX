@@ -1811,19 +1811,13 @@ public class GraphArea<TVertex, TEdge, TGraph> : GraphAreaBase, IDisposable
         var list = new List<IGraphControl>();
         if (ctrl is VertexControl vc)
         {
-            List<TEdge>? edgesInList = null;
-            List<TEdge>? edgesOutList = null;
+            IEnumerable<TEdge>? edgesInList = null;
+            IEnumerable<TEdge>? edgesOutList = null;
             if (edgesType is EdgesType.In or EdgesType.All)
-            {
-                LogicCore.Graph.TryGetInEdges((TVertex)vc.Vertex!, out var inEdges);
-                edgesInList = inEdges?.ToList();
-            }
+                LogicCore.Graph.TryGetInEdges((TVertex)vc.Vertex!, out edgesInList);
 
             if (edgesType is EdgesType.Out or EdgesType.All)
-            {
-                LogicCore.Graph.TryGetOutEdges((TVertex)vc.Vertex!, out var outEdges);
-                edgesOutList = outEdges?.ToList();
-            }
+                LogicCore.Graph.TryGetOutEdges((TVertex)vc.Vertex!, out edgesOutList);
 
             if (resultType is GraphControlType.Edge or GraphControlType.VertexAndEdge)
             {

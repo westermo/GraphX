@@ -39,7 +39,6 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
         }
     }
 
-    private double _whAverageVertexHeight;
     private double _actualWidth;
     private double _actualHeight;
 
@@ -61,7 +60,6 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
         if (Parameters.OptimizeWidth)
             DoWidthAndHeightOptimization(cancellationToken);
         CreateDummyVerticesAndSegments();
-        RemoveParallelEdges(cancellationToken);
     }
 
     private void DoWidthAndHeightOptimization(CancellationToken cancellationToken)
@@ -230,7 +228,6 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
 
     private void CreateVertexWHOptInfos()
     {
-        double vertexCount = 0;
         foreach (var vertex in _graph.Vertices)
         {
             if (vertex.Type != VertexTypes.Original)
@@ -241,24 +238,6 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
             whOptInfo.Cost = vertex.Size.Width - Math.Max(0, _graph.OutDegree(vertex) - 1) * Parameters.VertexDistance;
             whOptInfo.Vertex = vertex;
             _whOptVertexInfos[vertex] = whOptInfo;
-            vertexCount++;
-            _whAverageVertexHeight += vertex.Size.Height;
-        }
-        _whAverageVertexHeight /= vertexCount;
-    }
-
-    private void RemoveParallelEdges(CancellationToken cancellationToken)
-    {
-        foreach (var vertex in _graph.Vertices)
-        {
-            var targets = new HashSet<SugiVertex>();
-            foreach (var edge in _graph.OutEdges(vertex).ToArray())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (targets.Contains(edge.Target))
-                    _graph.RemoveEdge(edge);
-            }
         }
     }
 
@@ -353,7 +332,7 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
                 }
                 _graph.AddEdge(new SugiEdge(edge.OriginalEdge, edge.Source, pVertex));
                 _graph.AddEdge(new SugiEdge(edge.OriginalEdge, qVertex, edge.Target));
-                var segment = AddSegment(pVertex, qVertex, edge);
+                AddSegment(pVertex, qVertex);
             }
         }
     }
@@ -363,10 +342,7 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
     /// </summary>
     /// <param name="pVertex">The source vertex of the segment.</param>
     /// <param name="qVertex">The target vertex of the segment.</param>
-    /// <param name="edge">The edge which has been replaced by the
-    /// dummy vertices and this segment.</param>
-    /// <returns>The newly created segment.</returns>
-    private Segment AddSegment(SugiVertex pVertex, SugiVertex qVertex, SugiEdge edge)
+    private static void AddSegment(SugiVertex pVertex, SugiVertex qVertex)
     {
         var segment = new Segment()
         {
@@ -375,7 +351,6 @@ public partial class EfficientSugiyamaLayoutAlgorithm<TVertex, TEdge, TGraph>
         };
         pVertex.Segment = segment;
         qVertex.Segment = segment;
-        return segment;
     }
 
     /// <summary>

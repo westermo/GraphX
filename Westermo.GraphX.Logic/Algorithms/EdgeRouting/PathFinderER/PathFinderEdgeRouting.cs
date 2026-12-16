@@ -41,17 +41,7 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
 
     public override Point[] ComputeSingle(TEdge edge)
     {
-        // Initialize min/max bounds from vertex positions (needed for CalculateMatrix)
-        _minPoint = new Point(double.PositiveInfinity, double.PositiveInfinity);
-        _maxPoint = new Point(double.NegativeInfinity, double.NegativeInfinity);
-        foreach (var item in VertexPositions.Values)
-        {
-            _minPoint.X = Math.Min(item.X, _minPoint.X);
-            _minPoint.Y = Math.Min(item.Y, _minPoint.Y);
-            _maxPoint.X = Math.Max(item.X, _maxPoint.X);
-            _maxPoint.Y = Math.Max(item.Y, _maxPoint.Y);
-        }
-        
+        CalculateBounds(CancellationToken.None);
         CalculateMatrix(CancellationToken.None);
         SetupPathFinder();
         ComputeER(edge, CancellationToken.None);
@@ -61,15 +51,7 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
     public override void Compute(CancellationToken cancellationToken)
     {
         if(VertexPositions == null || VertexPositions.Count < 3) return;
-        foreach (var item in VertexPositions.Values)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            _minPoint.X = Math.Min(item.X, _minPoint.X);
-            _minPoint.Y = Math.Min(item.Y, _minPoint.Y);
-            _maxPoint.X = Math.Max(item.X, _maxPoint.X);
-            _maxPoint.Y = Math.Max(item.Y, _maxPoint.Y);
-        }
+        CalculateBounds(cancellationToken);
 
         EdgeRoutes.Clear();
 
@@ -124,6 +106,25 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
     }
     #endregion
 
+    /// <summary>
+    /// Recomputes the bounding box of all vertex positions. Bounds are always reset so that
+    /// repeated computations reflect the current positions rather than accumulating old extremes.
+    /// </summary>
+    private void CalculateBounds(CancellationToken cancellationToken)
+    {
+        _minPoint = new Point(double.PositiveInfinity, double.PositiveInfinity);
+        _maxPoint = new Point(double.NegativeInfinity, double.NegativeInfinity);
+        foreach (var item in VertexPositions.Values)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            _minPoint.X = Math.Min(item.X, _minPoint.X);
+            _minPoint.Y = Math.Min(item.Y, _minPoint.Y);
+            _maxPoint.X = Math.Max(item.X, _maxPoint.X);
+            _maxPoint.Y = Math.Max(item.Y, _maxPoint.Y);
+        }
+    }
+
     #region Calculate matrix
     private void CalculateMatrix(CancellationToken cancellationToken)
     {
@@ -136,31 +137,26 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
         _resMatrix = new MatrixItem[hCount, vCount];
         _validPoints = [];
 
-        var lastPt = new Point(0, 0);
+        // Inflate each vertex rectangle by the safe distance once, instead of once per grid cell.
+        var obstacles = new Rect[VertexSizes.Count];
+        var index = 0;
+        foreach (var size in VertexSizes.Values)
+            obstacles[index++] = new Rect(size.X - _vertexSafeDistance, size.Y - _vertexSafeDistance,
+                size.Width + _vertexSafeDistance, size.Height + _vertexSafeDistance);
 
         //get the intersection matrix
         for (var i = 0; i < hCount; i++)
-        for (var j = 0; j < vCount; j++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            lastPt = new Point(tl.X + _horizontalGs * i, tl.Y + _verticalGs * j);
-            _resMatrix[i, j] = new MatrixItem(lastPt, IsOverlapped(lastPt), i, j);
-            if (!_resMatrix[i, j].IsIntersected) _validPoints.Add(_resMatrix[i, j]);
-        }
-        ////////////debug
-#if DEBUG
-        for (var i = 0; i < vCount; i++)
-        {
-            var str = "";
-            for (var j = 0; j < hCount; j++)
+            for (var j = 0; j < vCount; j++)
             {
-                str += _resMatrix[j, i].IsIntersected ? "0 " : "1 ";
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var pt = new Point(tl.X + _horizontalGs * i, tl.Y + _verticalGs * j);
+                var item = new MatrixItem(pt, IsOverlapped(pt, obstacles), i, j);
+                _resMatrix[i, j] = item;
+                if (!item.IsIntersected) _validPoints.Add(item);
             }
-            Debug.WriteLine(str);
         }
-#endif
-        /////////
     }
     #endregion
 
@@ -184,22 +180,32 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
         else EdgeRoutes.Add(new KeyValuePair<TEdge,Point[]>(item, [.. ptlst]));
     }
 
-    private bool IsOverlapped(Point pt)
+    private static bool IsOverlapped(Point pt, Rect[] obstacles)
     {
         var trect = new Rect(pt.X, pt.Y, 2, 2);
-        return VertexSizes.Select(item => new Rect(item.Value.X - _vertexSafeDistance, item.Value.Y - _vertexSafeDistance, item.Value.Width + _vertexSafeDistance, item.Value.Height + _vertexSafeDistance)).Any(rect => rect.IntersectsWith(trect));
+        foreach (var rect in obstacles)
+            if (rect.IntersectsWith(trect)) return true;
+        return false;
     }
 
-    private Point GetClosestPoint(IEnumerable<MatrixItem> points, Point pt)
+    private static Point GetClosestPoint(List<MatrixItem> points, Point pt)
     {
-        var lst = points.Where(mi => mi.Point != pt).
-            OrderBy(mi => GetFakeDistance(pt, mi.Point)).
-            Take(1);
-        if (!lst.Any()) throw new Exception("GetClosestPoint() -> Can't find one!");
-        return  new Point(lst.First().PlaceX, lst.First().PlaceY);
+        // Single linear scan; strict '<' keeps the first item on ties, matching the previous stable sort.
+        MatrixItem closest = null;
+        var bestDistance = double.PositiveInfinity;
+        foreach (var mi in points)
+        {
+            if (mi.Point == pt) continue;
+            var distance = GetFakeDistance(pt, mi.Point);
+            if (closest != null && !(distance < bestDistance)) continue;
+            closest = mi;
+            bestDistance = distance;
+        }
+        if (closest == null) throw new Exception("GetClosestPoint() -> Can't find one!");
+        return new Point(closest.PlaceX, closest.PlaceY);
     }
 
-    private double GetFakeDistance(Point source, Point target)
+    private static double GetFakeDistance(Point source, Point target)
     {
         var dx = target.X - source.X; var dy = target.Y - source.Y;
         return dx * dx + dy * dy;
