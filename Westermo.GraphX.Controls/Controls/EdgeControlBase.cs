@@ -85,6 +85,11 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     internal bool IsEndpointUpdatePending;
 
     /// <summary>
+    /// True while this edge has an entry in a GraphArea endpoint-update batch.
+    /// </summary>
+    internal bool IsEndpointUpdateQueued;
+
+    /// <summary>
     /// Requests a full edge update because a connected vertex moved or resized. Inside a GraphArea the
     /// work is coalesced to once per frame; detached edges keep the original synchronous update.
     /// </summary>

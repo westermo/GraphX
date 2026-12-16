@@ -186,6 +186,41 @@ public class EndpointEdgeUpdateTests
     }
 
     [Test]
+    public async Task ExplicitUpdateThenMoveBeforeFlush_QueuesOnlyOneEntry()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+        ec.UpdateEdge();
+
+        v1.SetPosition(80, 100);
+        var reentered = false;
+        ec.OnPrepare = () =>
+        {
+            if (reentered) return;
+            reentered = true;
+            v1.SetPosition(90, 110);
+        };
+
+        PumpFramesUntil(() => ec.PrepareCount >= 2);
+        await Assert.That(ec.PrepareCount).IsEqualTo(2);
+
+        PumpFramesUntil(() => ec.PrepareCount >= 3);
+        await Assert.That(ec.PrepareCount).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task GeometryReadThenMoveBeforeFlush_QueuesOnlyOneEntry()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+        ec.GetLineGeometry();
+
+        v1.SetPosition(80, 100);
+        PumpFramesUntil(() => ec.PrepareCount >= 2);
+        await Assert.That(ec.PrepareCount).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task UpdateWithoutLabels_RefreshesLabelWhenEndpointUpdateIsPending()
     {
         var (_, _, v2, _, ec) = CreateArea();

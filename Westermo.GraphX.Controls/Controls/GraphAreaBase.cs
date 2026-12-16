@@ -46,9 +46,8 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
 
     #region Deferred endpoint-driven edge updates
 
-    // Edges whose endpoint vertices moved or resized since the last flush. Each edge is queued at most
-    // once (guarded by EdgeControlBase.IsEndpointUpdatePending), so X+Y changes and moves of both
-    // endpoints within one frame cost a single UpdateEdge() per edge.
+    // Edges whose endpoint vertices moved or resized since the last flush. Queue membership is tracked
+    // separately from dirtiness because explicit updates can consume the dirty state before this list flushes.
     private List<EdgeControlBase>? _pendingEndpointEdgeUpdates;
 
     // Recycled batch list so steady-state dragging does not allocate a new list per frame.
@@ -64,6 +63,8 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
     /// </summary>
     internal void QueueEndpointEdgeUpdate(EdgeControlBase edge)
     {
+        if (edge.IsEndpointUpdateQueued) return;
+        edge.IsEndpointUpdateQueued = true;
         (_pendingEndpointEdgeUpdates ??= []).Add(edge);
         if (_isEndpointEdgeFlushScheduled) return;
         _isEndpointEdgeFlushScheduled = true;
@@ -91,6 +92,11 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
         // reacting to layout) are processed on the next frame instead of mutating the list being iterated.
         _pendingEndpointEdgeUpdates = _spareEndpointEdgeUpdates;
         _spareEndpointEdgeUpdates = null;
+        // Release membership for the whole snapshot before invoking edge updates. Reentrant requests are
+        // then appended to the next batch and cannot be consumed by stale entries in this one.
+        for (var i = 0; i < batch.Count; i++)
+            batch[i].IsEndpointUpdateQueued = false;
+
         try
         {
             for (var i = 0; i < batch.Count; i++)
@@ -122,7 +128,10 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
         var pending = _pendingEndpointEdgeUpdates;
         if (pending == null) return;
         for (var i = 0; i < pending.Count; i++)
+        {
             pending[i].IsEndpointUpdatePending = false;
+            pending[i].IsEndpointUpdateQueued = false;
+        }
         pending.Clear();
     }
 
