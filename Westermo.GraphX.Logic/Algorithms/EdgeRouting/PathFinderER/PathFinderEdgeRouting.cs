@@ -205,9 +205,11 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
 
     private void ComputeER(TEdge item, CancellationToken cancellationToken)
     {
-        var startPt = GetClosestPoint(VertexPositions[item.Source]);
-        var endPt = GetClosestPoint(VertexPositions[item.Target]);
-        var lst = _pathFinder.FindPath(startPt, endPt);
+        // A fully blocked grid has no endpoint candidate, which makes the edge unreachable.
+        var lst = TryGetClosestPoint(VertexPositions[item.Source], out var startPt) &&
+                  TryGetClosestPoint(VertexPositions[item.Target], out var endPt)
+            ? _pathFinder.FindPath(startPt, endPt)
+            : null;
 
         if (lst == null)
         {
@@ -237,7 +239,7 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
         return false;
     }
 
-    private Point GetClosestPoint(Point pt)
+    private bool TryGetClosestPoint(Point pt, out Point result)
     {
         // Keep column-major grid order so equal distances select the same cell after an update.
         MatrixItem closest = null;
@@ -250,8 +252,13 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
             closest = mi;
             bestDistance = distance;
         }
-        if (closest == null) throw new Exception("GetClosestPoint() -> Can't find one!");
-        return new Point(closest.PlaceX, closest.PlaceY);
+        if (closest == null)
+        {
+            result = default;
+            return false;
+        }
+        result = new Point(closest.PlaceX, closest.PlaceY);
+        return true;
     }
 
     private static double GetFakeDistance(Point source, Point target)

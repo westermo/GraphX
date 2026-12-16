@@ -406,6 +406,16 @@ public class EdgeRoutingTests
 
         sizes[obstacle] = new Rect(500, 100, 60, 40);
         await Assert.That(reused.ComputeSingle(edge).SequenceEqual(originalRoute)).IsTrue();
+
+        // An obstacle covering every grid cell leaves no endpoint candidate.
+        sizes[obstacle] = new Rect(-1000, -1000, 3000, 2000);
+        var blocked = new PathFinderEdgeRouting<TestVertex, TestEdge, BidirectionalGraph<TestVertex, TestEdge>>(
+            graph, new Dictionary<TestVertex, Point>(positions), new Dictionary<TestVertex, Rect>(sizes), parameters);
+        blocked.Compute(CancellationToken.None);
+
+        await Assert.That(blocked.EdgeRoutes.ContainsKey(edge)).IsFalse();
+        await Assert.That(reused.ComputeSingle(edge)).IsNull();
+        await Assert.That(reused.EdgeRoutes.ContainsKey(edge)).IsFalse();
     }
 
     #endregion
