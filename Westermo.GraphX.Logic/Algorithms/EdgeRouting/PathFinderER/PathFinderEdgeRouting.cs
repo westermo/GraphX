@@ -147,10 +147,10 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
         //get the intersection matrix
         for (var i = 0; i < hCount; i++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
             for (var j = 0; j < vCount; j++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var pt = new Point(tl.X + _horizontalGs * i, tl.Y + _verticalGs * j);
                 var item = new MatrixItem(pt, IsOverlapped(pt, obstacles), i, j);
                 _resMatrix[i, j] = item;

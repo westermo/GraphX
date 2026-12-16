@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Markup.Xaml.Templates;
 using Avalonia.Media;
 using QuikGraph;
@@ -120,6 +122,49 @@ public class DragRerouteTests
         }
 
         return area;
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CancelledPrimaryDrag_CleansUpTaggedGroup(bool loseCapture)
+    {
+        using var area = CreateAreaWithRouting();
+        var primary = area.VertexList.Values.First();
+        var tagged = area.VertexList.Values.Last();
+        var taggedPosition = tagged.GetPosition();
+        DragBehaviour.SetIsDragEnabled(primary, true);
+        DragBehaviour.SetIsDragEnabled(tagged, true);
+        DragBehaviour.SetIsTagged(tagged, true);
+
+        var pointer = new Pointer(1, PointerType.Mouse, true);
+        var pressPosition = primary.GetPosition();
+        try
+        {
+            primary.RaiseEvent(new PointerPressedEventArgs(primary, pointer, area, pressPosition, 0,
+                new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                KeyModifiers.None));
+            await Assert.That(pointer.Captured == primary).IsTrue();
+            await Assert.That(tagged.IsDragging).IsTrue();
+
+            primary.EndDrag();
+            if (loseCapture)
+                pointer.Capture(null);
+            else
+                primary.RaiseEvent(new PointerReleasedEventArgs(primary, pointer, area,
+                    pressPosition + new global::Avalonia.Vector(20, 20), 1,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+
+            await Assert.That(tagged.IsDragging).IsFalse();
+            await Assert.That(tagged.GetPosition()).IsEqualTo(taggedPosition);
+            await Assert.That(area.Classes.Contains("ChildDragging")).IsFalse();
+            await Assert.That(pointer.Captured is null).IsTrue();
+        }
+        finally
+        {
+            pointer.Capture(null);
+        }
     }
 
     [Test]
