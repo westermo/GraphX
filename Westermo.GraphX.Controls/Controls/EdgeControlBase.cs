@@ -129,6 +129,10 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         }
 
         UpdateEdge();
+        // The Rendering flush can run after the indicator's LayoutUpdated handler. Arrange the updated
+        // bounds directly so a self-loop follows its vertex in this frame without invalidating layout.
+        if (IsSelfLooped && ShowSelfLoopIndicator)
+            SelfLoopIndicator?.Arrange(_selfLoopedEdgeLastKnownRect);
     }
 
     /// <summary>

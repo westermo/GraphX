@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using QuikGraph;
@@ -21,6 +22,7 @@ public class EndpointEdgeUpdateTests
     {
         public int PrepareCount;
         public Action? OnPrepare;
+        public FrameworkElement? SelfLoopIndicatorForTest => SelfLoopIndicator;
 
         /// <summary>Current geometry without flushing pending updates (unlike <see cref="GetLineGeometry"/>).</summary>
         public string? RawGeometry => Linegeometry?.ToString();
@@ -109,6 +111,49 @@ public class EndpointEdgeUpdateTests
         }
     }
 
+    private static (GraphArea<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>> area, VertexControl vertex,
+        CountingEdgeControl edgeControl) CreateSelfLoopArea()
+    {
+        var graph = new BidirectionalGraph<TVertex, TEdge>();
+        var vertexData = new TVertex("A");
+        graph.AddVertex(vertexData);
+        var edgeData = new TEdge(vertexData, vertexData);
+        graph.AddEdge(edgeData);
+
+        var area = new GraphArea<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>>
+        {
+            LogicCore = new GXLogicCore<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>> { Graph = graph },
+            Width = 500,
+            Height = 400
+        };
+        area.PreloadVertexes();
+        var vertex = area.VertexList[vertexData];
+        vertex.Width = 40;
+        vertex.Height = 30;
+        vertex.SetPosition(50, 80);
+        BaseHelpers.EnsureVertexTemplate(vertex);
+
+        var edgeControl = new CountingEdgeControl(vertex, vertex, edgeData)
+        {
+            RootArea = area,
+            SelfLoopIndicatorOffset = new Point(4, 6)
+        };
+        var template = new ControlTemplate(typeof(EdgeControl));
+        var root = new FrameworkElementFactory(typeof(Grid));
+        root.AppendChild(new FrameworkElementFactory(typeof(System.Windows.Shapes.Path)) { Name = "PART_edgePath" });
+        var indicator = new FrameworkElementFactory(typeof(Border)) { Name = "PART_SelfLoopedEdge" };
+        indicator.SetValue(FrameworkElement.WidthProperty, 12.0);
+        indicator.SetValue(FrameworkElement.HeightProperty, 10.0);
+        root.AppendChild(indicator);
+        template.VisualTree = root;
+        edgeControl.Template = template;
+        edgeControl.ApplyTemplate();
+        area.AddEdge(edgeData, edgeControl);
+        edgeControl.UpdateEdge();
+        edgeControl.PrepareCount = 0;
+        return (area, vertex, edgeControl);
+    }
+
     [Test]
     public async Task MovingBothEndpoints_UpdatesEdgeOncePerFrame()
     {
@@ -125,6 +170,21 @@ public class EndpointEdgeUpdateTests
         // Idle frames do no further work.
         PumpFrame();
         await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task DeferredSelfLoopUpdate_ArrangesIndicatorAtCurrentVertexPosition()
+    {
+        var (_, vertex, edgeControl) = CreateSelfLoopArea();
+        var indicator = edgeControl.SelfLoopIndicatorForTest!;
+        indicator.Arrange(new Rect(1, 2, indicator.DesiredSize.Width, indicator.DesiredSize.Height));
+
+        vertex.SetPosition(100, 150);
+        PumpFrame();
+
+        var offset = VisualTreeHelper.GetOffset(indicator);
+        await Assert.That(offset.X).IsEqualTo(100 + edgeControl.SelfLoopIndicatorOffset.X - indicator.DesiredSize.Width);
+        await Assert.That(offset.Y).IsEqualTo(150 + edgeControl.SelfLoopIndicatorOffset.Y - indicator.DesiredSize.Height);
     }
 
     [Test]
