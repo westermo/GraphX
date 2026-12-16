@@ -617,6 +617,7 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     /// <param name="updateLabel"></param>
     internal virtual void UpdateEdgeRendering(bool updateLabel = true)
     {
+        var updatePendingEndpoint = IsEndpointUpdatePending;
         // An explicit update supersedes any queued endpoint-driven update.
         IsEndpointUpdatePending = false;
         _isEndpointRefreshDeferredWhileHidden = false;
@@ -638,7 +639,7 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
             EdgePointerForTarget?.Hide();
         }
 
-        PrepareEdgePath(true, null, updateLabel);
+        PrepareEdgePath(true, null, updateLabel || updatePendingEndpoint);
         if (LinePathObject == null) return;
         LinePathObject.Data = Linegeometry;
         LinePathObject.StrokeDashArray = StrokeDashArray;

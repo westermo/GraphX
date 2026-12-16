@@ -24,6 +24,8 @@ public class EndpointEdgeUpdateTests
         /// <summary>Current geometry without flushing pending updates (unlike <see cref="GetLineGeometry"/>).</summary>
         public string? RawGeometry => Linegeometry?.ToString();
 
+        public void AddLabel(IEdgeLabelControl label) => EdgeLabelControls.Add(label);
+
         public override void PrepareEdgePath(bool useCurrentCoords = false,
             Measure.Point[]? externalRoutingPoints = null, bool updateLabel = true)
         {
@@ -31,6 +33,24 @@ public class EndpointEdgeUpdateTests
             OnPrepare?.Invoke();
             base.PrepareEdgePath(useCurrentCoords, externalRoutingPoints, updateLabel);
         }
+    }
+
+    private sealed class TrackingEdgeLabel(Func<Point> getPosition) : IEdgeLabelControl
+    {
+        public bool AlignToEdge { get; set; }
+        public bool ShowLabel { get; set; } = true;
+        public double LabelVerticalOffset { get; set; }
+        public double LabelHorizontalOffset { get; set; }
+        public double Angle { get; set; }
+        public Point Position { get; private set; }
+
+        public void UpdatePosition() => Position = getPosition();
+        public void UpdateLayout() { }
+        public void Show() { }
+        public void Hide() { }
+        public Rect GetSize() => Rect.Empty;
+        public void SetSize(Rect size) { }
+        public void Dispose() { }
     }
 
     private static (GraphArea<TVertex, TEdge, BidirectionalGraph<TVertex, TEdge>> area, VertexControl v1,
@@ -161,6 +181,27 @@ public class EndpointEdgeUpdateTests
         ec.UpdateEdge();
         await Assert.That(ec.PrepareCount).IsEqualTo(1);
 
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task UpdateWithoutLabels_RefreshesLabelWhenEndpointUpdateIsPending()
+    {
+        var (_, _, v2, _, ec) = CreateArea();
+        var label = new TrackingEdgeLabel(() => ec.TargetEndpoint!.Value);
+        ec.AddLabel(label);
+        ec.UpdateEdge();
+        var previousPosition = label.Position;
+        ec.PrepareCount = 0;
+
+        v2.SetPosition(350, 200);
+        ec.UpdateEdge(updateLabel: false);
+
+        await Assert.That(label.Position).IsNotEqualTo(previousPosition);
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+
+        // The direct update consumes the pending frame work instead of scheduling a duplicate.
         PumpFrame();
         await Assert.That(ec.PrepareCount).IsEqualTo(1);
     }
