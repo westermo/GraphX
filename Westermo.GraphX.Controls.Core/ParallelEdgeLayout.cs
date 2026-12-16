@@ -17,6 +17,13 @@ public interface IParallelEdgeAccessor<in TView>
     bool CanBeParallel(TView view);
 
     /// <summary>
+    /// Returns whether an edge that has no parallel siblings is still marked parallel (with the offset a group of
+    /// one would get). WPF returns true to keep its original rendering, which gates connection point projection
+    /// and label flipping on <c>IsParallel</c>; Avalonia returns false and clears such edges.
+    /// </summary>
+    bool MarkSingleEdgesParallel { get; }
+
+    /// <summary>
     /// Marks the edge view as not parallel. Implementations should only invalidate the view when its
     /// state actually changes.
     /// </summary>
@@ -37,7 +44,8 @@ public interface IParallelEdgeAccessor<in TView>
 /// <para>
 /// Edges are grouped by their unordered (source ID, target ID) pair. Self-loops, edges whose view reports
 /// <see cref="IParallelEdgeAccessor{TView}.CanBeParallel"/> = false, and edges with both a source and a target
-/// connection point are excluded. Groups of a single edge are not parallel. Within a group, edges without
+/// connection point are excluded. Groups of a single edge are not parallel unless the accessor reports
+/// <see cref="IParallelEdgeAccessor{TView}.MarkSingleEdgesParallel"/>. Within a group, edges without
 /// connection points keep their relative order and come first; edges with one connection point are moved to
 /// the end (they are marked parallel, but their offset is overridden during rendering).
 /// </para>
@@ -90,7 +98,7 @@ public sealed class ParallelEdgeLayout<TVertex, TEdge, TView>
 
             foreach (var group in _groups.Values)
             {
-                if (group.Count == 1)
+                if (group.Count == 1 && !accessor.MarkSingleEdgesParallel)
                 {
                     accessor.ClearParallel(group[0].Value);
                     continue;

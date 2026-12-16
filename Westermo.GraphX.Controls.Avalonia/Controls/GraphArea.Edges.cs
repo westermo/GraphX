@@ -114,6 +114,8 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     {
         public bool CanBeParallel(EdgeControl view) => view.CanBeParallel;
 
+        public bool MarkSingleEdgesParallel => false;
+
         public void ClearParallel(EdgeControl view)
         {
             if (!view.IsParallel) return;

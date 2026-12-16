@@ -113,6 +113,10 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     {
         public bool CanBeParallel(EdgeControl view) => view.CanBeParallel;
 
+        // WPF has always marked lone edges parallel; keep that so connection point projection and label
+        // flipping render as before.
+        public bool MarkSingleEdgesParallel => true;
+
         public void ClearParallel(EdgeControl view) => view.IsParallel = false;
 
         public void SetParallel(EdgeControl view, int offset)

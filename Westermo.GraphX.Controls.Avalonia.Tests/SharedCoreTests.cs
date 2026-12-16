@@ -29,9 +29,11 @@ public class SharedCoreTests
         public int Writes { get; set; }
     }
 
-    private readonly struct Accessor : IParallelEdgeAccessor<View>
+    private readonly struct Accessor(bool markSingleEdgesParallel) : IParallelEdgeAccessor<View>
     {
         public bool CanBeParallel(View view) => view.CanBeParallel;
+
+        public bool MarkSingleEdgesParallel => markSingleEdgesParallel;
 
         public void ClearParallel(View view)
         {
@@ -118,6 +120,31 @@ public class SharedCoreTests
         // The second, identical pass must not touch edges whose state did not change.
         await Assert.That(p1.Writes).IsEqualTo(1);
         await Assert.That(p2.Writes).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ParallelEdgeLayout_MarksSingleEdgesParallel_WhenAccessorRequestsIt()
+    {
+        var (a, b) = Pair();
+        var c = new V("C") { ID = 3 };
+        var plain = new View("plain");
+        var withCp = new View("cp");
+        var bothCps = new View("both") { IsParallel = true };
+        var edges = new Dictionary<E, View>
+        {
+            [new E(a, b)] = plain,
+            [new E(a, c) { SourceConnectionPointId = 1 }] = withCp,
+            [new E(b, c) { SourceConnectionPointId = 1, TargetConnectionPointId = 2 }] = bothCps,
+        };
+
+        // WPF mode: lone edges stay parallel (as before the shared core), so a lone edge with one connection
+        // point keeps its endpoint projection. Edges with both connection points are still excluded.
+        new ParallelEdgeLayout<V, E, View>().Update(edges, 10, new Accessor(markSingleEdgesParallel: true));
+
+        await Assert.That(plain.IsParallel).IsTrue();
+        await Assert.That(plain.Offset).IsEqualTo(0);
+        await Assert.That(withCp.IsParallel).IsTrue();
+        await Assert.That(bothCps.IsParallel).IsFalse();
     }
 
     [Test]
