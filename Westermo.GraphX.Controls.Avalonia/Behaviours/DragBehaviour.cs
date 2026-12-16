@@ -254,35 +254,38 @@ public static class DragBehaviour
         return group?.ToArray() ?? [];
     }
 
-    /// <summary>
-    /// Removes and returns the group captured when the drag of <paramref name="draggable"/> started.
-    /// </summary>
-    private static IDraggable[] TakeDragGroup(IDraggable draggable) =>
-        s_dragGroups.Remove(draggable, out var group) ? group : [];
-
     private static void PointerUp(object? sender, PointerReleasedEventArgs e)
     {
         if (sender is not IDraggable draggable) return;
-        if (!draggable.EndDrag(e)) return;
-        draggable.PointerMoved -= PointerMoved;
-        draggable.Container?.Classes.Remove("ChildDragging");
-        if (e.Pointer.Captured == draggable)
-            e.Pointer.Capture(null);
-        foreach (var control in TakeDragGroup(draggable))
-            control.EndDrag(e);
+        // The session still owns cleanup even if EndDrag() already cancelled the primary.
+        if (!s_dragGroups.Remove(draggable, out var group)) return;
+        var completed = draggable.IsDragging && draggable.EndDrag(e);
+        FinishDrag(draggable, e.Pointer);
+        foreach (var control in group)
+        {
+            if (completed)
+                control.EndDrag(e);
+            else
+                control.EndDrag();
+        }
     }
 
     private static void PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
         if (sender is not IDraggable draggable) return;
-        if (!draggable.IsDragging) return;
-        draggable.Container?.Classes.Remove("ChildDragging");
+        if (!s_dragGroups.Remove(draggable, out var group)) return;
         draggable.EndDrag();
-        draggable.PointerMoved -= PointerMoved;
-        if (e.Pointer.Captured == draggable)
-            e.Pointer.Capture(null);
-        foreach (var control in TakeDragGroup(draggable))
+        FinishDrag(draggable, e.Pointer);
+        foreach (var control in group)
             control.EndDrag();
+    }
+
+    private static void FinishDrag(IDraggable draggable, IPointer pointer)
+    {
+        draggable.PointerMoved -= PointerMoved;
+        draggable.Container?.Classes.Remove("ChildDragging");
+        if (pointer.Captured == draggable)
+            pointer.Capture(null);
     }
 
     private static void PointerMoved(object? sender, PointerEventArgs e)

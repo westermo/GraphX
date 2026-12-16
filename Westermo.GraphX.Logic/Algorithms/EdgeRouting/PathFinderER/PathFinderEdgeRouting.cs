@@ -130,10 +130,10 @@ public class PathFinderEdgeRouting<TVertex, TEdge, TGraph> : EdgeRoutingAlgorith
 
         for (var i = 0; i < grid.Columns; i++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
             for (var j = 0; j < grid.Rows; j++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 var pt = new Point(grid.Origin.X + _horizontalGs * i, grid.Origin.Y + _verticalGs * j);
                 matrix[i, j] = new MatrixItem(pt, IsOverlapped(pt, obstacles), i, j);
             }
