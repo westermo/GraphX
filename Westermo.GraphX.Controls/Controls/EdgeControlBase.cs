@@ -79,6 +79,85 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         DependencyProperty.Register(nameof(RootArea), typeof(GraphAreaBase), typeof(EdgeControlBase),
             new PropertyMetadata(null));
 
+    /// <summary>
+    /// True while an endpoint-driven update for this edge is queued on its <see cref="RootArea"/>.
+    /// </summary>
+    internal bool IsEndpointUpdatePending;
+
+    /// <summary>
+    /// True while this edge has an entry in a GraphArea endpoint-update batch.
+    /// </summary>
+    internal bool IsEndpointUpdateQueued;
+
+    /// <summary>
+    /// Requests a full edge update because a connected vertex moved or resized. Inside a GraphArea the
+    /// work is coalesced to once per frame; detached edges keep the original synchronous update.
+    /// </summary>
+    internal void RequestEndpointUpdate()
+    {
+        var area = RootArea;
+        if (area == null)
+        {
+            // Detached since a request was queued: the old area's flush skips this edge, so drop the
+            // stale pending flag and update synchronously instead of ignoring the move.
+            IsEndpointUpdatePending = false;
+            UpdateEdge();
+            return;
+        }
+
+        if (IsEndpointUpdatePending) return;
+        IsEndpointUpdatePending = true;
+        area.QueueEndpointEdgeUpdate(this);
+    }
+
+    /// <summary>
+    /// Performs the queued endpoint-driven update now, if one is pending. Called by the frame flush and by
+    /// synchronous geometry accessors so they never observe stale geometry.
+    /// </summary>
+    internal void FlushPendingEndpointUpdate()
+    {
+        if (!IsEndpointUpdatePending) return;
+        IsEndpointUpdatePending = false;
+        // Edges cleaned/removed while queued have no RootArea anymore and need no update.
+        if (RootArea == null) return;
+        if (Visibility != Visibility.Visible && !IsHiddenEdgesUpdated)
+        {
+            // UpdateEdge() would skip this hidden edge; remember it is stale so it is refreshed once it is
+            // shown again. The edge leaves the area queue, so hidden edges hold no frame hook.
+            _isEndpointRefreshDeferredWhileHidden = true;
+            return;
+        }
+
+        UpdateEdge();
+        // The Rendering flush can run after the indicator's LayoutUpdated handler. Arrange the updated
+        // bounds directly so a self-loop follows its vertex in this frame without invalidating layout.
+        if (IsSelfLooped && ShowSelfLoopIndicator)
+            SelfLoopIndicator?.Arrange(_selfLoopedEdgeLastKnownRect);
+    }
+
+    /// <summary>
+    /// True when an endpoint-driven update was skipped because the edge was hidden; cleared by any
+    /// full rendering update and consumed when the edge becomes visible again.
+    /// </summary>
+    private bool _isEndpointRefreshDeferredWhileHidden;
+
+    static EdgeControlBase()
+    {
+        // Chain onto the existing Visibility metadata so stale hidden edges refresh when shown again.
+        var baseMetadata = VisibilityProperty.GetMetadata(typeof(Control));
+        VisibilityProperty.OverrideMetadata(typeof(EdgeControlBase),
+            new PropertyMetadata(baseMetadata.DefaultValue, OnEdgeVisibilityChanged));
+    }
+
+    private static void OnEdgeVisibilityChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not EdgeControlBase edge || !edge._isEndpointRefreshDeferredWhileHidden) return;
+        if ((Visibility)e.NewValue != Visibility.Visible) return;
+        edge._isEndpointRefreshDeferredWhileHidden = false;
+        // Coalesce with other shown edges into the next frame flush (or update now if detached).
+        if (edge.RootArea != null) edge.RequestEndpointUpdate();
+    }
+
     public static readonly DependencyProperty SelfLoopIndicatorRadiusProperty = DependencyProperty.Register(
         nameof(SelfLoopIndicatorRadius),
         typeof(double),
@@ -439,6 +518,7 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     public PathGeometry? GetEdgePathManually()
     {
         if (!ManualDrawing) return null;
+        FlushPendingEndpointUpdate();
         return Linegeometry as PathGeometry;
     }
 
@@ -546,6 +626,10 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     /// <param name="updateLabel"></param>
     internal virtual void UpdateEdgeRendering(bool updateLabel = true)
     {
+        var updatePendingEndpoint = IsEndpointUpdatePending;
+        // An explicit update supersedes any queued endpoint-driven update.
+        IsEndpointUpdatePending = false;
+        _isEndpointRefreshDeferredWhileHidden = false;
         if (!IsTemplateLoaded)
             ApplyTemplate();
         if (ShowArrows)
@@ -564,7 +648,7 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
             EdgePointerForTarget?.Hide();
         }
 
-        PrepareEdgePath(true, null, updateLabel);
+        PrepareEdgePath(true, null, updateLabel || updatePendingEndpoint);
         if (LinePathObject == null) return;
         LinePathObject.Data = Linegeometry;
         LinePathObject.StrokeDashArray = StrokeDashArray;
@@ -670,6 +754,10 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     {
         //do not calculate invisible edges
         if (Visibility != Visibility.Visible && !IsHiddenEdgesUpdated && ManualDrawing || !IsTemplateLoaded) return;
+
+        // Apply any queued endpoint-driven update now, as the legacy synchronous path did; otherwise the
+        // frame flush would later overwrite the interactive mouse path with the source-to-target geometry.
+        FlushPendingEndpointUpdate();
 
         //get the size of the source
         var sourceSize = new Size

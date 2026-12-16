@@ -162,6 +162,9 @@ public partial class GraphArea<TVertex, TEdge, TGraph>
     {
         UIElement vis = this;
 
+        //Printing does not run the frame callback that flushes deferred edge updates
+        PrintHelper.FlushPendingEdgeUpdatesForCapture(this);
+
         if (Parent is IZoomControl zoomControl)
             vis = zoomControl.PresenterVisual;
         else

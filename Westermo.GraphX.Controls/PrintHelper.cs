@@ -44,6 +44,17 @@ public static class PrintHelper
     }
 
 
+    /// <summary>
+    /// Performs any edge updates deferred to the next frame (e.g. after vertex moves) and updates layout,
+    /// so a capture that happens before that frame (bitmap export, printing) does not show stale edges or labels.
+    /// </summary>
+    internal static void FlushPendingEdgeUpdatesForCapture(object surface)
+    {
+        if (surface is not GraphAreaBase area) return;
+        area.FlushPendingEndpointEdgeUpdates();
+        area.UpdateLayout();
+    }
+
     private static ulong CalulateSize(Size desiredSize, double dpi)
     {
         return (ulong)(desiredSize.Width * (dpi / DEFAULT_DPI) + 100) *
@@ -63,6 +74,9 @@ public static class PrintHelper
     {
         if (!useZoomControlSurface)
             surface.SetPrintMode(true, true, 100);
+        //Bitmap capture does not run the frame callback that flushes deferred edge updates, so bring
+        //edges and labels up to date explicitly. Needed for the zoom control surface, where SetPrintMode is skipped.
+        FlushPendingEdgeUpdatesForCapture(surface);
         //Create a render bitmap and push the surface to it
         var vis = (UIElement)surface;
         if (useZoomControlSurface)
@@ -126,6 +140,8 @@ public static class PrintHelper
     {
         try
         {
+            //bring deferred edge updates up to date when a graph area is printed directly
+            FlushPendingEdgeUpdatesForCapture(surface);
             //apply layout rounding
             var isCtrl = surface is Control;
             var oldLR = false;
