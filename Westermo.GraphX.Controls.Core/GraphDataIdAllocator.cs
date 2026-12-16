@@ -85,19 +85,23 @@ public sealed class GraphDataIdAllocator
         if (isVertex) _nextVertexId = 1;
         else _nextEdgeId = 1;
 
-        // First register all IDs that are already assigned so new IDs never collide with them.
+        // Enumerate once (items may be a single-use sequence): register all assigned IDs so new IDs never
+        // collide with them, and collect unassigned items. The list is only allocated when needed.
+        List<T>? unassigned = null;
         foreach (var item in items)
         {
-            if (item.ID == -1) continue;
+            if (item.ID == -1)
+            {
+                (unassigned ??= []).Add(item);
+                continue;
+            }
             var added = used.Add(item.ID);
             Debug.Assert(added,
                 $"Duplicate ID '{item.ID}' found while rebuilding the {(isVertex ? "vertex" : "edge")} data ID collection.");
         }
 
-        foreach (var item in items)
-        {
-            if (item.ID == -1)
-                item.ID = nextId(isVertex);
-        }
+        if (unassigned is null) return;
+        foreach (var item in unassigned)
+            item.ID = nextId(isVertex);
     }
 }

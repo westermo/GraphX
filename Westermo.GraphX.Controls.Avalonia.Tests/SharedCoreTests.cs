@@ -193,6 +193,26 @@ public class SharedCoreTests
     }
 
     [Test]
+    public async Task GraphDataIdAllocator_AssignsIds_ForSingleUseSequence()
+    {
+        var items = new[] { new V("x") { ID = 2 }, new V("y"), new V("z") };
+        var allocator = new GraphDataIdAllocator();
+
+        // Iterator that throws if enumerated more than once.
+        var enumerated = false;
+        IEnumerable<V> SingleUse()
+        {
+            if (enumerated) throw new InvalidOperationException("Sequence enumerated twice.");
+            enumerated = true;
+            foreach (var item in items) yield return item;
+        }
+
+        allocator.ResolveIds(SingleUse(), true, allocator.NextId);
+
+        await Assert.That(string.Join(",", items.Select(i => i.ID))).IsEqualTo("2,1,3");
+    }
+
+    [Test]
     public async Task VertexSelection_AppliesBehaviourRules()
     {
         var selection = new HashSet<string> { "A" };
