@@ -20,6 +20,9 @@ public class EndpointEdgeUpdateTests
         public int PrepareCount;
         public Action? OnPrepare;
 
+        /// <summary>Current geometry without flushing pending updates (unlike <see cref="GetLineGeometry"/>).</summary>
+        public string? RawGeometry => Linegeometry?.ToString();
+
         public override void PrepareEdgePath(bool useCurrentCoords = false,
             Measure.Point[]? externalRoutingPoints = null, bool updateLabel = true)
         {
@@ -130,6 +133,23 @@ public class EndpointEdgeUpdateTests
         // The frame flush must not redo the work.
         PumpFrame();
         await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task MousePointerPath_IsNotOverwrittenByPendingUpdate()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+
+        // Edge dragging draws the interactive path in the same dispatcher turn as the endpoint move.
+        ec.PrepareEdgePathFromMousePointer();
+        var mousePath = ec.RawGeometry;
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+
+        // The frame flush must not replace the mouse path with the source-to-target geometry.
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+        await Assert.That(ec.RawGeometry).IsEqualTo(mousePath);
     }
 
     [Test]

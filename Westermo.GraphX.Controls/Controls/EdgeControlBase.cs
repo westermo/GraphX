@@ -709,6 +709,10 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         //do not calculate invisible edges
         if (Visibility != Visibility.Visible && !IsHiddenEdgesUpdated && ManualDrawing || !IsTemplateLoaded) return;
 
+        // Apply any queued endpoint-driven update now, as the legacy synchronous path did; otherwise the
+        // frame flush would later overwrite the interactive mouse path with the source-to-target geometry.
+        FlushPendingEndpointUpdate();
+
         //get the size of the source
         var sourceSize = new Size
         {
