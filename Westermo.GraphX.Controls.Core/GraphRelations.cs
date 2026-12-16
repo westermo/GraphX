@@ -160,6 +160,13 @@ public static class GraphRelations
     /// </summary>
     private static class Scratch<T> where T : notnull
     {
+        /// <summary>
+        /// Sets that grew beyond this many items are not cached: HashSet.Clear() clears the whole bucket
+        /// array (proportional to capacity), so keeping a set grown by a high-degree vertex would make every
+        /// later small lookup pay graph-sized clearing cost.
+        /// </summary>
+        private const int MaxCachedCount = 256;
+
         [ThreadStatic] private static HashSet<T>? _cached;
 
         public static HashSet<T> Rent()
@@ -171,6 +178,7 @@ public static class GraphRelations
 
         public static void Return(HashSet<T> set)
         {
+            if (set.Count > MaxCachedCount) return;
             set.Clear();
             _cached = set;
         }
