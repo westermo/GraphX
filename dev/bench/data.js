@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795440275995,
+  "lastUpdate": 1797414847412,
   "repoUrl": "https://github.com/westermo/GraphX",
   "entries": {
     "Benchmark.Net Benchmark": [
@@ -3114,6 +3114,120 @@ window.BENCHMARK_DATA = {
             "value": 39827,
             "unit": "ns",
             "range": "± 10076.38600336891"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "142813963+carl-andersson-at-westermo@users.noreply.github.com",
+            "name": "Caran",
+            "username": "carl-andersson-at-westermo"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "02ac889abfcf200357dc1c8f71c7607183e00024",
+          "message": "Simplify and optimize hot paths; fix stale routing bounds and drag handler leak (#38)\n\n* Simplify and optimize hot paths; fix stale routing bounds and drag handler leak\n\n- PathFinderEdgeRouting: precompute obstacle rects once (was O(cells x vertices) LINQ),\n  single-pass closest point instead of sort, reset bounds on every Compute, drop debug dump.\n- EfficientSugiyama: remove no-op RemoveParallelEdges and unused average-height field.\n- Avalonia DragBehaviour: register the PointerReleased class handler once instead of per\n  drag-enabled control; resolve the tagged group once per drag instead of per pointer move.\n- WPF GraphArea: O(degree) related-control lookups, allocation-free parallel-edge grouping,\n  single-pass size/position collectors, loop-based vertex hit test.\n- WPF EdgeControlBase: replace route endpoints by index (Remove-by-value could drop an\n  interior point equal to an endpoint), avoid list/array round-trips, LINQ-free label loops.\n- VertexControlBase (both): allocation-free connection point hit test; WPF now honours runUpdate.\n- Add regression test for PathFinder recompute after vertices move.",
+          "timestamp": "2026-12-16T09:33:12+01:00",
+          "tree_id": "ca6c541e0006e043a344e5a4bc15fd481dee42ac",
+          "url": "https://github.com/westermo/GraphX/commit/02ac889abfcf200357dc1c8f71c7607183e00024"
+        },
+        "date": 1797414845512,
+        "tool": "benchmarkdotnet",
+        "benches": [
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.SmallGraph_PreloadVertexes",
+            "value": 339724,
+            "unit": "ns",
+            "range": "± 110409.0432568315"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.MediumGraph_PreloadVertexes",
+            "value": 1233682.8,
+            "unit": "ns",
+            "range": "± 59674.86270672658"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_PreloadVertexes",
+            "value": 6350814.1,
+            "unit": "ns",
+            "range": "± 746813.849728513"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.SmallGraph_PreloadAndGenerateEdges",
+            "value": 521797.1,
+            "unit": "ns",
+            "range": "± 52581.18278211957"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.MediumGraph_PreloadAndGenerateEdges",
+            "value": 3403654.4,
+            "unit": "ns",
+            "range": "± 531036.2059812243"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_PreloadAndGenerateEdges",
+            "value": 30470085.9,
+            "unit": "ns",
+            "range": "± 3868828.142020769"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.SmallGraph_UpdateAllEdges",
+            "value": 22074.6,
+            "unit": "ns",
+            "range": "± 7638.332776201886"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.MediumGraph_UpdateAllEdges",
+            "value": 56785.4,
+            "unit": "ns",
+            "range": "± 6421.522374016928"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_UpdateAllEdges",
+            "value": 293132.6,
+            "unit": "ns",
+            "range": "± 94094.27011625687"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_EdgeGenerationOnly",
+            "value": 19171479.7,
+            "unit": "ns",
+            "range": "± 1769094.6357137377"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_UpdateEdgesRenderingOnly",
+            "value": 264067.3,
+            "unit": "ns",
+            "range": "± 64046.71396905022"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_UpdateEdges_WithParallelEdges",
+            "value": 583027.5,
+            "unit": "ns",
+            "range": "± 74957.31117294548"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_UpdateEdges_WithCurving",
+            "value": 228075.2,
+            "unit": "ns",
+            "range": "± 46827.42932370585"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.LargeGraph_PositionUpdatesCost",
+            "value": 621479.6,
+            "unit": "ns",
+            "range": "± 144365.45865437787"
+          },
+          {
+            "name": "GraphXBenchmarks.GraphRenderingBenchmarks.MediumGraph_WithSelfLoops_UpdateAllEdges",
+            "value": 50721,
+            "unit": "ns",
+            "range": "± 16789.694974398233"
           }
         ]
       }
