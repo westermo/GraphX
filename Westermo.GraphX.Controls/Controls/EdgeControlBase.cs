@@ -114,7 +114,39 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
         if (!IsEndpointUpdatePending) return;
         IsEndpointUpdatePending = false;
         // Edges cleaned/removed while queued have no RootArea anymore and need no update.
-        if (RootArea != null) UpdateEdge();
+        if (RootArea == null) return;
+        if (Visibility != Visibility.Visible && !IsHiddenEdgesUpdated)
+        {
+            // UpdateEdge() would skip this hidden edge; remember it is stale so it is refreshed once it is
+            // shown again. The edge leaves the area queue, so hidden edges hold no frame hook.
+            _isEndpointRefreshDeferredWhileHidden = true;
+            return;
+        }
+
+        UpdateEdge();
+    }
+
+    /// <summary>
+    /// True when an endpoint-driven update was skipped because the edge was hidden; cleared by any
+    /// full rendering update and consumed when the edge becomes visible again.
+    /// </summary>
+    private bool _isEndpointRefreshDeferredWhileHidden;
+
+    static EdgeControlBase()
+    {
+        // Chain onto the existing Visibility metadata so stale hidden edges refresh when shown again.
+        var baseMetadata = VisibilityProperty.GetMetadata(typeof(Control));
+        VisibilityProperty.OverrideMetadata(typeof(EdgeControlBase),
+            new PropertyMetadata(baseMetadata.DefaultValue, OnEdgeVisibilityChanged));
+    }
+
+    private static void OnEdgeVisibilityChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not EdgeControlBase edge || !edge._isEndpointRefreshDeferredWhileHidden) return;
+        if ((Visibility)e.NewValue != Visibility.Visible) return;
+        edge._isEndpointRefreshDeferredWhileHidden = false;
+        // Coalesce with other shown edges into the next frame flush (or update now if detached).
+        if (edge.RootArea != null) edge.RequestEndpointUpdate();
     }
 
     public static readonly DependencyProperty SelfLoopIndicatorRadiusProperty = DependencyProperty.Register(
@@ -587,6 +619,7 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     {
         // An explicit update supersedes any queued endpoint-driven update.
         IsEndpointUpdatePending = false;
+        _isEndpointRefreshDeferredWhileHidden = false;
         if (!IsTemplateLoaded)
             ApplyTemplate();
         if (ShowArrows)

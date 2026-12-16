@@ -217,6 +217,27 @@ public class EndpointEdgeUpdateTests
     }
 
     [Test]
+    public async Task EdgeHiddenBeforeFlush_RefreshesWhenShownAgain()
+    {
+        var (_, _, v2, _, ec) = CreateArea();
+        // EdgeControl defaults to updating hidden edges; opt out to exercise the skipped-while-hidden path.
+        ec.IsHiddenEdgesUpdated = false;
+        v2.SetPosition(350, 200);
+
+        // Hidden before the frame flush: the flush must keep the edge stale instead of dropping the move.
+        ec.Visibility = Visibility.Collapsed;
+        PumpFrame();
+        await Assert.That(ec.PrepareCount).IsEqualTo(0);
+
+        ec.Visibility = Visibility.Visible;
+        PumpFramesUntil(() => ec.PrepareCount >= 1);
+        await Assert.That(ec.PrepareCount).IsEqualTo(1);
+        var refreshed = ec.RawGeometry;
+        ec.UpdateEdge();
+        await Assert.That(ec.RawGeometry).IsEqualTo(refreshed);
+    }
+
+    [Test]
     public async Task MoveDuringFlush_IsProcessedOnNextFrame()
     {
         var (_, v1, _, _, ec) = CreateArea();
