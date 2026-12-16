@@ -428,4 +428,42 @@ public class EndpointEdgeUpdateTests
         ec.UpdateEdge();
         await Assert.That(ec.GetLineGeometry()!.ToString()).IsEqualTo(deferred);
     }
+
+    [Test]
+    public async Task ThrowingEdgeUpdate_ReschedulesUnprocessedEdges()
+    {
+        var (area, v1, v2, edgeData, throwingEdge) = CreateArea();
+        var nextEdgeData = new TEdge(edgeData.Source, edgeData.Target);
+        var nextEdge = new CountingEdgeControl(v1, v2, nextEdgeData);
+        BaseHelpers.EnsureEdgeTemplate(nextEdge);
+        area.AddEdge(nextEdgeData, nextEdge);
+        nextEdge.UpdateEdge();
+        nextEdge.PrepareCount = 0;
+
+        throwingEdge.OnPrepare = () => throw new InvalidOperationException("Expected test failure.");
+        v1.SetPosition(70, 90);
+
+        var flush = typeof(GraphAreaBase).GetMethod("FlushPendingEndpointEdgeUpdates",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var threw = false;
+        try
+        {
+            flush.Invoke(area, null);
+        }
+        catch (System.Reflection.TargetInvocationException exception)
+            when (exception.InnerException is InvalidOperationException)
+        {
+            threw = true;
+        }
+
+        await Assert.That(threw).IsTrue();
+        await Assert.That(nextEdge.PrepareCount).IsEqualTo(0);
+
+        // The failed synchronous flush removed its frame hook. The later dirty edge must be queued again.
+        throwingEdge.OnPrepare = null;
+        v1.SetPosition(80, 100);
+        PumpFramesUntil(() => nextEdge.PrepareCount > 0);
+
+        await Assert.That(nextEdge.PrepareCount).IsEqualTo(1);
+    }
 }

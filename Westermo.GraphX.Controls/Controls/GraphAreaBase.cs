@@ -116,6 +116,19 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
             for (var i = 0; i < batch.Count; i++)
                 batch[i].FlushPendingEndpointUpdate();
         }
+        catch
+        {
+            // The throwing edge has already consumed its pending flag. Preserve any later dirty entries
+            // so handling the dispatcher exception does not leave them stuck outside the queue.
+            for (var i = 0; i < batch.Count; i++)
+            {
+                var edge = batch[i];
+                if (!edge.IsEndpointUpdatePending || edge.RootArea != this) continue;
+                QueueEndpointEdgeUpdate(edge);
+            }
+
+            throw;
+        }
         finally
         {
             batch.Clear();
