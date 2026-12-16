@@ -174,10 +174,29 @@ public class SharedCoreTests
     public async Task GraphSerialization_Rebuild_ThrowsWhenEdgeVertexIsMissing()
     {
         var (a, b) = Pair();
-        var data = new[] { new GraphSerializationData { Data = a }, new GraphSerializationData { Data = new E(a, b) } };
+        // The source is restorable, the target is not; neither endpoint may be overwritten on failure.
+        var source = new V("a'") { ID = a.ID };
+        var edge = new E(source, b) { ID = 7 };
+        var data = new[] { new GraphSerializationData { Data = a }, new GraphSerializationData { Data = edge } };
 
-        await Assert.That(() => GraphSerialization.Rebuild<V, E, RebuildTarget>(data, new RebuildTarget([], [])))
+        var ex = await Assert.That(() => GraphSerialization.Rebuild<V, E, RebuildTarget>(data, new RebuildTarget([], [])))
             .Throws<GX_SerializationException>();
+        await Assert.That(ex!.Message).Contains("Edge 7").And.Contains($"target vertex {b.ID}");
+        await Assert.That(edge.Source).IsSameReferenceAs(source);
+        await Assert.That(edge.Target).IsSameReferenceAs(b);
+    }
+
+    [Test]
+    public async Task GraphSerialization_Rebuild_ThrowsSerializationExceptionWhenEdgeEndpointIsNull()
+    {
+        var (a, _) = Pair();
+        var edge = new E(null!, a) { ID = 3 };
+        var data = new[] { new GraphSerializationData { Data = a }, new GraphSerializationData { Data = edge } };
+
+        var ex = await Assert.That(() => GraphSerialization.Rebuild<V, E, RebuildTarget>(data, new RebuildTarget([], [])))
+            .Throws<GX_SerializationException>();
+        await Assert.That(ex!.Message).Contains("Edge 3 has no source vertex");
+        await Assert.That(edge.Target).IsSameReferenceAs(a);
     }
 
     [Test]

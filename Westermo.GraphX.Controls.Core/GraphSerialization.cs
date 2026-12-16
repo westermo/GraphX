@@ -120,14 +120,23 @@ public static class GraphSerialization
         {
             var item = items[i];
             if (item.Data is not TEdge edge) continue;
-            vertexById.TryGetValue(edge.Source.ID, out var sourceVertex);
-            vertexById.TryGetValue(edge.Target.ID, out var targetVertex);
-            edge.Source = sourceVertex!;
-            edge.Target = targetVertex!;
-            if (sourceVertex == null || targetVertex == null)
-                throw new GX_SerializationException(
-                    "DeserializeFromFile() -> Serialization logic is broken! Vertex not found. All vertices must be processed before edges!");
+            // Resolve both endpoints before mutating the edge so a failure leaves the caller's edge untouched.
+            // Source/Target are non-nullable by contract but may be null in malformed data.
+            var source = (TVertex?)edge.Source;
+            var targetRef = (TVertex?)edge.Target;
+            if (source == null || !vertexById.TryGetValue(source.ID, out var sourceVertex))
+                throw MissingEndpoint(edge, "source", source);
+            if (targetRef == null || !vertexById.TryGetValue(targetRef.ID, out var targetVertex))
+                throw MissingEndpoint(edge, "target", targetRef);
+            edge.Source = sourceVertex;
+            edge.Target = targetVertex;
             target.AddEdge(item, edge);
         }
     }
+
+    private static GX_SerializationException MissingEndpoint(IIdentifiableGraphDataObject edge, string end,
+        IIdentifiableGraphDataObject? vertex) =>
+        new(vertex == null
+            ? $"Rebuild() -> Edge {edge.ID} has no {end} vertex."
+            : $"Rebuild() -> Edge {edge.ID} references {end} vertex {vertex.ID}, which was not restored.");
 }
