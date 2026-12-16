@@ -75,7 +75,7 @@ public sealed class GraphDataIdAllocator
     /// pass <see cref="NextId"/> for the default behaviour.
     /// </param>
     public void ResolveIds<T>(IEnumerable<T> items, bool isVertex, Func<bool, int> nextId)
-        where T : IIdentifiableGraphDataObject
+        where T : class, IIdentifiableGraphDataObject
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(nextId);
