@@ -102,6 +102,12 @@ public sealed class GraphDataIdAllocator
 
         if (unassigned is null) return;
         foreach (var item in unassigned)
-            item.ID = nextId(isVertex);
+        {
+            // Register the ID even if the factory already did (NextId does); a custom factory may not,
+            // and later allocations must not reuse it. Re-adding an existing ID is a no-op.
+            var id = nextId(isVertex);
+            used.Add(id);
+            item.ID = id;
+        }
     }
 }

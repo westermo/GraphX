@@ -213,6 +213,19 @@ public class SharedCoreTests
     }
 
     [Test]
+    public async Task GraphDataIdAllocator_RegistersIds_FromCustomFactory()
+    {
+        var items = new[] { new V("x") };
+        var allocator = new GraphDataIdAllocator();
+
+        // Custom factory that does not register the IDs it hands out.
+        allocator.ResolveIds(items, true, _ => 1);
+
+        await Assert.That(items[0].ID).IsEqualTo(1);
+        await Assert.That(allocator.NextId(true)).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task VertexSelection_AppliesBehaviourRules()
     {
         var selection = new HashSet<string> { "A" };
