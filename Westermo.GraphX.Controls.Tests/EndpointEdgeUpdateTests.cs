@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using QuikGraph;
@@ -162,6 +163,24 @@ public class EndpointEdgeUpdateTests
 
         PumpFrame();
         await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ExportUsingZoomControlSurface_FlushesPendingUpdateBeforeCapture()
+    {
+        var (area, v1, _, _, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+        var file = Path.Combine(AppContext.BaseDirectory, $"export-{Guid.NewGuid():N}.png");
+        try
+        {
+            // This mode skips SetPrintMode, and bitmap capture never services the frame callback.
+            area.ExportAsImage(file, Common.Enums.ImageType.PNG, useZoomControlSurface: true);
+            await Assert.That(ec.PrepareCount).IsEqualTo(1);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Test]
