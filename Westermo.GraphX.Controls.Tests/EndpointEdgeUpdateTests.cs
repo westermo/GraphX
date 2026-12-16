@@ -204,6 +204,19 @@ public class EndpointEdgeUpdateTests
     }
 
     [Test]
+    public async Task EdgeDetachedWhilePending_UpdatesSynchronouslyOnNextMove()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        v1.SetPosition(70, 90);
+        await Assert.That(ec.PrepareCount).IsEqualTo(0);
+
+        // Detaching before the frame flush must not leave the stale pending flag swallowing later moves.
+        ec.RootArea = null!;
+        v1.SetPosition(90, 110);
+        await Assert.That(ec.PrepareCount).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task MoveDuringFlush_IsProcessedOnNextFrame()
     {
         var (_, v1, _, _, ec) = CreateArea();

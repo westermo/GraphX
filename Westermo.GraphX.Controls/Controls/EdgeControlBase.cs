@@ -90,14 +90,17 @@ public abstract class EdgeControlBase : Control, IGraphControl, IDisposable
     /// </summary>
     internal void RequestEndpointUpdate()
     {
-        if (IsEndpointUpdatePending) return;
         var area = RootArea;
         if (area == null)
         {
+            // Detached since a request was queued: the old area's flush skips this edge, so drop the
+            // stale pending flag and update synchronously instead of ignoring the move.
+            IsEndpointUpdatePending = false;
             UpdateEdge();
             return;
         }
 
+        if (IsEndpointUpdatePending) return;
         IsEndpointUpdatePending = true;
         area.QueueEndpointEdgeUpdate(this);
     }
