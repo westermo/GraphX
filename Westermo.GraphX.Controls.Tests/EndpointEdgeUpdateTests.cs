@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using QuikGraph;
 using TUnit.Core.Executors;
@@ -124,6 +125,36 @@ public class EndpointEdgeUpdateTests
         // Idle frames do no further work.
         PumpFrame();
         await Assert.That(ec.PrepareCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RenderingDrivenMovement_FlushesEveryFrameAfterInitialSubscription()
+    {
+        var (_, v1, _, _, ec) = CreateArea();
+        var renderingCount = 0;
+        void MoveVertexOnRendering(object? sender, EventArgs e)
+        {
+            renderingCount++;
+            if (renderingCount <= 5)
+                v1.SetPosition(50 + renderingCount, 80 + renderingCount);
+        }
+
+        // This handler runs before the area subscribes during the first Rendering event. Its first move
+        // therefore has an unavoidable one-frame delay; subsequent moves should flush in that same frame.
+        CompositionTarget.Rendering += MoveVertexOnRendering;
+        try
+        {
+            PumpFramesUntil(() => renderingCount >= 5);
+            await Assert.That(ec.PrepareCount).IsEqualTo(4);
+
+            // The next idle frame releases the retained hook without doing extra edge work.
+            PumpFramesUntil(() => renderingCount >= 6);
+            await Assert.That(ec.PrepareCount).IsEqualTo(4);
+        }
+        finally
+        {
+            CompositionTarget.Rendering -= MoveVertexOnRendering;
+        }
     }
 
     [Test]

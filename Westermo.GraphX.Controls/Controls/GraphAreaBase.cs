@@ -53,13 +53,13 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
     // Recycled batch list so steady-state dragging does not allocate a new list per frame.
     private List<EdgeControlBase>? _spareEndpointEdgeUpdates;
 
-    // True while this area holds a one-shot CompositionTarget.Rendering subscription.
+    // True while this area holds a CompositionTarget.Rendering subscription.
     private bool _isEndpointEdgeFlushScheduled;
 
     /// <summary>
     /// Queues an endpoint-driven update for <paramref name="edge"/> and schedules a single flush right
-    /// before the next frame's layout/render. The frame hook is released as soon as it fires, so an idle
-    /// area holds no frame subscription.
+    /// before the next frame's layout/render. The frame hook is retained across consecutive frames with
+    /// queued work and released after an idle frame, so an idle area holds no frame subscription.
     /// </summary>
     internal void QueueEndpointEdgeUpdate(EdgeControlBase edge)
     {
@@ -69,13 +69,21 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
         if (_isEndpointEdgeFlushScheduled) return;
         _isEndpointEdgeFlushScheduled = true;
         // Rendering is raised after the animation tick and before the frame's final layout pass, so
-        // edges moved by input handlers or by position animations are current in the same frame.
+        // edges moved by input handlers or by position animations are current in the same frame. If
+        // another Rendering handler queued this work earlier in the current event, this new subscription
+        // cannot run until the next frame; retaining it while work continues avoids repeating that delay.
         CompositionTarget.Rendering += OnRenderingFlushEndpointEdgeUpdates;
     }
 
     private void OnRenderingFlushEndpointEdgeUpdates(object? sender, EventArgs e)
     {
-        FlushPendingEndpointEdgeUpdates();
+        if (_pendingEndpointEdgeUpdates is not { Count: > 0 })
+        {
+            CancelEndpointEdgeFlush();
+            return;
+        }
+
+        FlushPendingEndpointEdgeUpdatesCore(keepRenderingHook: true);
     }
 
     /// <summary>
@@ -83,7 +91,13 @@ public abstract class GraphAreaBase : Canvas, ITrackableContent, IGraphAreaBase
     /// </summary>
     internal void FlushPendingEndpointEdgeUpdates()
     {
-        CancelEndpointEdgeFlush();
+        FlushPendingEndpointEdgeUpdatesCore(keepRenderingHook: false);
+    }
+
+    private void FlushPendingEndpointEdgeUpdatesCore(bool keepRenderingHook)
+    {
+        if (!keepRenderingHook)
+            CancelEndpointEdgeFlush();
 
         var batch = _pendingEndpointEdgeUpdates;
         if (batch == null || batch.Count == 0) return;
